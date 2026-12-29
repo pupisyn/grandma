@@ -2,12 +2,12 @@
   "name": "grandma",
   "tree": {
     "$className": "DataModel",
-    "ServerScriptService": {
-      "$path": "src/server",
-      "$ignoreUnknownInstances": true
-    },
     "ReplicatedStorage": {
       "$path": "src/shared",
+      "$ignoreUnknownInstances": true
+    },
+    "ServerScriptService": {
+      "$path": "src/server",
       "$ignoreUnknownInstances": true
     },
     "StarterPlayer": {
@@ -16,9 +16,28 @@
         "$ignoreUnknownInstances": true
       }
     },
-    "StarterGui": {
-      "$path": "src/gui",
-      "$ignoreUnknownInstances": true
+    "ServerStorage": {
+      "$ignoreUnknownInstances": true,
+      "GrandmaV4": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Shared": {
+          "$path": "src/shared",
+          "$ignoreUnknownInstances": true
+        },
+        "Server": {
+          "$path": "src/server",
+          "$ignoreUnknownInstances": true
+        },
+        "Client": {
+          "$path": "src/client",
+          "$ignoreUnknownInstances": true
+        },
+        "Tools": {
+          "$path": "src/tools",
+          "$ignoreUnknownInstances": true
+        }
+      }
     }
   }
 }

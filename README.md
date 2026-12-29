@@ -7,12 +7,16 @@ yo
 Scripts live in this repository and sync into Roblox Studio with [Rojo](https://rojo.space).
 The map, models and lighting stay in Studio.
 
-| Folder | Location in Studio |
-|---|---|
-| `src/server` | ServerScriptService |
-| `src/shared` | ReplicatedStorage |
-| `src/client` | StarterPlayer > StarterPlayerScripts |
-| `src/gui` | StarterGui |
+| Folder | Live location in Studio | Also synced to |
+|---|---|---|
+| `src/server` | ServerScriptService | ServerStorage > GrandmaV4 > Server |
+| `src/shared` | ReplicatedStorage | ServerStorage > GrandmaV4 > Shared |
+| `src/client` | StarterPlayer > StarterPlayerScripts | ServerStorage > GrandmaV4 > Client |
+| `src/tools` | ServerStorage > GrandmaV4 > Tools (map building, edit only) | |
+
+The live scripts and the GrandmaV4 copies come from the same files, so `GrandmaInstall.sync()`
+is no longer needed. Don't run `GrandmaInstall.uninstall()` while Rojo is connected. Don't delete
+`GrandmaV4`: the game loads its characters from `GrandmaV4.Characters`.
 
 File names set the script type: `Name.server.luau` is a Script, `Name.client.luau` is a
 LocalScript, and `Name.luau` is a ModuleScript.
