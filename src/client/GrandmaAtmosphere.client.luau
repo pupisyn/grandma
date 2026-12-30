@@ -26,9 +26,9 @@ local function track(t, lobby)
 	local fader = make("AudioFader", { Volume = 0 }, Ui.audio)
 	if t[4] then -- sounds like it's coming out of an old speaker
 		local f = make("AudioFilter", { FilterType = Enum.AudioFilterType.Bandpass, Frequency = 1500, Q = 0.7 }, Ui.audio)
-		wire(player, f)
+		Ui.wireLoud(player, f, t[1])
 		wire(f, fader)
-	else wire(player, fader) end
+	else Ui.wireLoud(player, fader, t[1]) end
 	wire(fader, Ui.bus.music)
 	if lobby then
 		task.spawn(function() -- and out of the gramophone on the bandstand
@@ -89,7 +89,7 @@ local function layer(tune, secs)
 				local c = Config.Music[name]
 				local player = make("AudioPlayer", { Name = "Layer" .. name, Asset = Config.asset(c.id), Looping = true }, Ui.audio)
 				local fader = make("AudioFader", { Volume = 0 }, Ui.audio)
-				wire(player, fader)
+				Ui.wireLoud(player, fader, c.id)
 				wire(fader, Ui.bus.music)
 				l = { player = player, fader = fader, volume = c.volume }
 				layers[name] = l
@@ -148,7 +148,7 @@ local chatter = {}
 for i, c in Config.Chatter do
 	local player = make("AudioPlayer", { Name = "Chatter" .. i, Asset = Config.asset(c[1]), Looping = true }, Ui.audio)
 	local fader = make("AudioFader", { Volume = 0 }, Ui.audio)
-	wire(player, fader)
+	Ui.wireLoud(player, fader, c[1])
 	wire(fader, Ui.bus.ambience)
 	chatter[i] = { player = player, fader = fader, volume = c[2] }
 end
@@ -166,12 +166,17 @@ end
 local talking
 local function speak(who, words)
 	if not who or who == "" then return end
+	for from, to in Config.SayInstead do words = words:gsub(from, to) end
 	local v = Config.Voices[who] or { voice = (#who % 2 == 0) and "1" or "2", pitch = (#who % 5) - 2, speed = 1 }
 	if talking then talking:Destroy() talking = nil end
 	local holder = make("Folder", { Name = "Voice" }, Ui.audio)
 	talking = holder
 	local tts = make("AudioTextToSpeech", { Text = words, VoiceId = v.voice, Pitch = v.pitch, Speed = v.speed, Volume = 1.6 }, holder)
 	local last = tts
+	local meter = make("AudioAnalyzer", {}, holder)
+	wire(tts, meter)
+	local mine = { who = who, words = words, tts = tts, meter = meter, at = os.clock() }
+	Ui.voice = mine -- (GrandmaFaces)
 	if v.radio then
 		local f = make("AudioFilter", { FilterType = Enum.AudioFilterType.Bandpass, Frequency = 1800, Q = 1.2 }, holder)
 		wire(last, f)
@@ -196,12 +201,28 @@ local function speak(who, words)
 	wire(last, Ui.bus.voices)
 	task.spawn(function()
 		local ok, status = pcall(tts.LoadAsync, tts)
-		if ok and status == Enum.AssetFetchStatus.Success and holder.Parent then tts:Play() end
+		if ok and status == Enum.AssetFetchStatus.Success and holder.Parent then mine.heard, mine.at = true, os.clock() tts:Play() end
 		gui:SetAttribute("LastVoice", ok and tostring(status) or "error")
+		if game:GetService("RunService"):IsStudio() and ok and status == Enum.AssetFetchStatus.Failure then warn("Roblox's filter wouldn't say:", words) end
 	end)
 	task.delay(20, function() holder:Destroy() end)
 end
-function Ui.hush() if talking then talking:Destroy() talking = nil end end
+Ui.speak = speak
+function Ui.hush() if talking then talking:Destroy() talking = nil Ui.voice = nil end end
+
+-- fetch the important noises early, a few at a time, so that a scare is never silent
+task.spawn(function()
+	local keep = make("Folder", { Name = "GrandmaSounds" }, Ui.audio)
+	local list, seen = {}, {}
+	local function want(id) if id and not seen[id] then seen[id] = true table.insert(list, id) end end
+	for _, j in Config.Jump do want(j[1]) end
+	for _, id in Config.Stingers do want(id) end
+	want(1843035239)
+	for _, kind in Config.Thunder do for _, t in kind do want(t[1]) end end
+	for _, id in Config.Sounds do want(id) end
+	task.wait(2)
+	for _, id in list do make("AudioPlayer", { Asset = Config.asset(id) }, keep) task.wait(0.3) end
+end)
 
 ---------------------------------------------------------------- LIGHT IN EACH PLACE (only for this player)
 local grade = make("ColorCorrectionEffect", { Name = "GrandmaGrade", Saturation = -0.08, Contrast = 0.06 }, Lighting)
@@ -216,26 +237,35 @@ local function look(r, g, b, exposure, contrast, saturation, tint)
 end
 local MOODS = {
 	lobby = { { Ambient = home.Ambient, OutdoorAmbient = home.OutdoorAmbient, Brightness = home.Brightness, ExposureCompensation = home.ExposureCompensation - 0.55, EnvironmentDiffuseScale = home.EnvironmentDiffuseScale }, 0.1, -0.12, rgb(255, 255, 255) },
-	house = look(62, 54, 56, 0.3, 0.08, -0.02, rgb(255, 242, 226)), houseDark = look(54, 62, 92, 0.55, 0.1, -0.3, rgb(222, 230, 255)),
-	yard = look(86, 98, 136, 0.5, 0.04, -0.22, rgb(222, 232, 255)), yardDark = look(86, 98, 136, 0.5, 0.04, -0.22, rgb(222, 232, 255)),
-	attic = look(52, 46, 48, 0.28, 0.1, -0.12, rgb(255, 244, 230)), atticDark = look(46, 52, 78, 0.5, 0.12, -0.3, rgb(224, 232, 255)),
-	cellar = look(40, 35, 36, 0.35, 0.12, -0.22, rgb(255, 238, 222)), cellarDark = look(34, 36, 50, 0.45, 0.14, -0.3, rgb(228, 232, 255)),
-	sub = look(66, 44, 46, 0.55, 0.12, -0.1, rgb(255, 226, 214)), subDark = look(66, 44, 50, 0.65, 0.14, -0.1, rgb(255, 214, 206)),
+	house = look(46, 40, 42, 0.14, 0.1, -0.04, rgb(255, 240, 222)), houseDark = look(58, 66, 94, 0.2, 0.08, -0.34, rgb(216, 226, 255)), -- (you can just about make things out)
+	yard = look(34, 42, 66, 0.05, 0.12, -0.05, rgb(226, 234, 255)), yardDark = look(30, 38, 62, 0.05, 0.13, -0.12, rgb(220, 230, 255)),
+	attic = look(38, 33, 35, 0.12, 0.12, -0.14, rgb(255, 242, 226)), atticDark = look(44, 50, 74, 0.15, 0.1, -0.36, rgb(216, 226, 255)),
+	cellar = look(22, 19, 20, 0.12, 0.14, -0.26, rgb(255, 236, 218)), cellarDark = look(34, 37, 50, 0.1, 0.12, -0.36, rgb(220, 226, 255)),
+	sub = look(40, 26, 27, 0.25, 0.14, -0.14, rgb(255, 222, 208)), subDark = look(22, 14, 16, 0.18, 0.17, -0.16, rgb(255, 210, 200)),
 }
-MOODS.houseNight = look(46, 55, 88, 0.6, 0.14, -0.38, rgb(212, 224, 255))
-MOODS.atticNight = look(46, 53, 80, 0.58, 0.14, -0.4, rgb(212, 224, 255))
+MOODS.houseNight = look(42, 48, 72, 0.1, 0.11, -0.42, rgb(208, 220, 255)) -- (the small hours: only the edges of things)
+MOODS.atticNight = look(38, 43, 64, 0.08, 0.12, -0.44, rgb(208, 220, 255))
 MOODS.bench = look(17, 15, 17, 0.15, 0.1, -0.04, rgb(255, 248, 238)) -- minigames bring their own lamps
-for _, key in { "yard", "yardDark" } do MOODS[key][1].Brightness, MOODS[key][1].EnvironmentDiffuseScale = 1.1, 0.35 end -- moonlight
+for _, key in { "yard", "yardDark" } do MOODS[key][1].Brightness, MOODS[key][1].EnvironmentDiffuseScale = 0.7, 0.2 end -- moonlight
 local AMBIENCE = { lobby = "lobby", house = "house", yard = "yard", attic = "yard", cellar = "cellar", sub = "cellar" }
 local function eyeAt() return state.eye or camera.CFrame.Position end -- in a minigame the camera is somewhere else, but you aren't
 local function whereAmI() return Place.areaAt(eyeAt()) end
 local moodNow
 MOODS.title = look(40, 34, 38, 0.42, 0.14, -0.06, rgb(255, 236, 214)) -- Grandma's parlour, behind the title
-MOODS.ride = MOODS.yard
-local function setMood(instant)
+MOODS.ride = look(86, 98, 136, 0.5, 0.04, -0.22, rgb(222, 232, 255)) -- (on the bus)
+MOODS.ride[1].Brightness, MOODS.ride[1].EnvironmentDiffuseScale = 1.1, 0.35
+MOODS.dawn = look(150, 118, 112, 0.35, 0.06, 0.04, rgb(255, 228, 208)) -- (somebody's fixed everything)
+MOODS.dawn[1].Brightness, MOODS.dawn[1].EnvironmentDiffuseScale = 2.2, 0.6
+MOODS.feast = look(58, 40, 42, -0.25, 0.14, -0.08, rgb(255, 230, 214)) -- the long table, all lit up
+local function setMood(instant, again)
 	local area = state.moodArea or whereAmI() -- (the title and the bus film say where they are)
-	local key = state.mood or state.tasking and "bench" or (map:GetAttribute("Night") and (area == "house" or area == "attic") and area .. "Night") or (map:GetAttribute("Dark_" .. area) and area ~= "lobby" and area .. "Dark") or area
-	if key == moodNow then return end
+	local like = area
+	if area == "attic" then -- the landing and the balcony over the hall are part of the house. The attics are something else
+		local room = Place.roomAt(eyeAt())
+		if not room or room == "UL" then like = "house" end
+	end
+	local key = state.mood or state.tasking and not state.photo and "bench" or (map:GetAttribute("Night") and (like == "house" or like == "attic") and like .. "Night") or (map:GetAttribute("Dark_" .. area) and area ~= "lobby" and like .. "Dark") or like
+	if key == moodNow and not again then return end
 	moodNow, state.area = key, area
 	local mood, secs = MOODS[key], instant and 0 or 0.6
 	tween(Lighting, secs, mood[1])
@@ -245,72 +275,7 @@ local function setMood(instant)
 	fadeTo("Ambience", AMBIENCE[area], 1.5)
 end
 
----------------------------------------------------------------- STORMS
--- every outside window has a pane called MoonGlass, and its model says which way is into the room (Inward)
-local stormFolder = make("Folder", { Name = "GrandmaStormLights" }, workspace)
-local beams = {}
-local function beamFor(pane, inward)
-	local b = beams[pane]
-	if not b then
-		local from = pane.Position - inward * 7 + Vector3.new(0, 3, 0)
-		local part = make("Part", { Name = "Sky", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 1, Size = Vector3.one, CFrame = CFrame.lookAt(from, pane.Position + inward * 6 - Vector3.new(0, 1.5, 0)) }, stormFolder)
-		b = make("SpotLight", { Face = Enum.NormalId.Front, Angle = 85, Range = 60, Brightness = 0, Color = rgb(198, 216, 255), Shadows = true }, part)
-		beams[pane] = b
-		pane.CastShadow = false
-	end
-	return b
-end
-local function nearWindows(eye)
-	local list = {}
-	local folder = map:FindFirstChild("Windows")
-	for _, p in folder and folder:GetDescendants() or {} do
-		if p.Name == "MoonGlass" and p:IsA("BasePart") then
-			local inward = p.Parent:GetAttribute("Inward") or p:GetAttribute("Inward")
-			local far = (p.Position - eye).Magnitude
-			if inward and far < 110 then table.insert(list, { pane = p, inward = inward, far = far }) end
-		end
-	end
-	table.sort(list, function(a, b) return a.far < b.far end)
-	while #list > 10 do table.remove(list) end -- shadows cost: only the nearest
-	return list
-end
-local function strike(windows, power)
-	for _, w in windows do
-		local beam, pane = beamFor(w.pane, w.inward), w.pane
-		beam.Brightness = power
-		if not pane:GetAttribute("Flashing") then
-			pane:SetAttribute("Flashing", true)
-			local mat, col, see = pane.Material, pane.Color, pane.Transparency
-			pane.Material, pane.Color, pane.Transparency = Enum.Material.Neon, rgb(206, 222, 255), 0.25
-			task.delay(0.45, function()
-				pane.Material, pane.Color, pane.Transparency = mat, col, see
-				pane:SetAttribute("Flashing", nil)
-			end)
-		end
-		tween(beam, 0.5, { Brightness = 0 })
-	end
-end
-map:GetAttributeChangedSignal("Lightning"):Connect(function()
-	local area = whereAmI()
-	if area == "lobby" then return end
-	local deep = area == "cellar" or area == "sub"
-	if Ui.settings.flashes and not deep then -- two soft pulses, never strobing
-		local windows = nearWindows(eyeAt())
-		strike(windows, 9)
-		tween(flash, 0.08, { Brightness = area == "yard" and 0.22 or 0.04 })
-		task.delay(0.1, tween, flash, 0.3, { Brightness = 0 })
-		task.delay(0.55, function()
-			strike(windows, 14)
-			tween(flash, 0.08, { Brightness = area == "yard" and 0.3 or 0.07 })
-			task.delay(0.12, tween, flash, 1.1, { Brightness = 0 })
-		end)
-	end
-	local late = math.random(5, 20) / 10
-	task.wait(late)
-	if late < 1.1 and not deep then Ui.shake(area == "yard" and 0.55 or 0.3, 1.1) end
-	oneShot(Config.Sounds.thunder, (deep and 0.15 or area == "yard" and 0.9 or 0.65) * (map:GetAttribute("Storm") and 1 or 0.6))
-end)
-
+---------------------------------------------------------------- RAIN (the lightning and thunder are in GrandmaStorm)
 local rainPart = make("Part", { Name = "GrandmaRain", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 1, Size = Vector3.new(54, 1, 54) }, workspace)
 local drops = {}
 for i = 1, 2 do
@@ -325,10 +290,10 @@ roof.FilterType = Enum.RaycastFilterType.Exclude
 task.spawn(function()
 	local S = Config.Sounds
 	while true do
-		task.wait(math.random(14, 34))
-		if state.inMatch and state.area ~= "yard" and state.area ~= "lobby" then
-			local pick = ({ S.boards, S.floorCreak, S.creak, S.chair, S.house })[math.random(1, 5)]
-			oneShot(pick, math.random(10, 26) / 100, math.random(85, 105) / 100, 3)
+		task.wait(math.random(26, 60))
+		if state.inMatch and state.area ~= "yard" and state.area ~= "lobby" and not state.talking and not state.cine then
+			local pick = ({ S.boards, S.floorCreak, S.house, S.chair, S.house })[math.random(1, 5)] -- (not the door creak: that one's for doors)
+			oneShot(pick, math.random(6, 15) / 100, math.random(80, 100) / 100, 3)
 		end
 	end
 end)
@@ -371,7 +336,8 @@ RunService.Heartbeat:Connect(function(dt)
 	if state.hunted then want = math.max(want, 0.3) end
 	fear += (want - fear) * math.min(1, dt * 2.5)
 	state.fear = fear
-	heart.Volume = fear * 1.3
+	local curse = state.inMatch and me:GetAttribute("Debuffs") or ""
+	heart.Volume = math.max(fear * 1.3, curse:find("WeakHeart") and not state.cine and 0.42 or 0) -- (weak heart: it never stops)
 	danger.GroupTransparency = 1 - fear * 0.42
 	if playing.Music ~= "chase" then
 		local v = state.hunted and fear > 0.1 and math.clamp(fear + 0.3, 0, 1) or 0

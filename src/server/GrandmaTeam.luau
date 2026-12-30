@@ -101,9 +101,13 @@ end)
 
 ---------------------------------------------------------------- TALKING (the close-up is drawn on your screen)
 local talkRemote = Kit.newRemote("RemoteEvent", "GrandmaTalk")
-local waiting, talkId = {}, 0
-talkRemote.OnServerEvent:Connect(function(player, what, id)
-	if what == "done" and waiting[player] == id then waiting[player] = nil end
+local waiting, talkId, together = {}, 0, {}
+talkRemote.OnServerEvent:Connect(function(player, what, id, i)
+	if waiting[player] ~= id then return end
+	local g = together[id]
+	if what == "done" then waiting[player] = nil
+	elseif what == "next" and g and i == g.line then g.next[player] = true
+	elseif what == "skip" and g then g.skip[player] = true end
 end)
 local function begin(m, player, npc, name, lines, opts)
 	talkId += 1
@@ -131,21 +135,58 @@ local function finish(m, player, npc, id)
 	end
 end
 function Kit.talk(m, player, npc, name, lines, opts)
+	local since = os.clock()
+	while waiting[player] and os.clock() - since < 30 and m.players[player] and not m.over do task.wait(0.1) end -- (one at a time)
 	if not m.players[player] then return end
 	local id, ends = begin(m, player, npc, name, lines, opts)
 	while waiting[player] == id and os.clock() < ends and m.players[player] and not m.over do task.wait(0.1) end
 	finish(m, player, npc, id)
 end
+-- the big speeches: everybody has to be there, and everybody sees and hears the same thing at the same moment.
+-- It moves on when you've ALL pressed (or when there's been time to read it), and it takes a vote to skip the lot.
 function Kit.talkAll(m, npc, name, lines, opts)
-	local ids, ends = {}, 0
-	for player in m.players do ids[player], ends = begin(m, player, npc, name, lines, opts) end
-	while os.clock() < ends and not m.over do
-		local any = false
-		for player, id in ids do if waiting[player] == id and m.players[player] then any = true end end
-		if not any then break end
+	if npc and npc.root.Parent then Kit.waitFor(m, npc.root, "Everybody go to " .. name, 40) end
+	local since = os.clock()
+	while os.clock() - since < 25 and not m.over do -- somebody's in the middle of a natter: let them finish
+		local busy = false
+		for p in m.players do if waiting[p] then busy = true end end
+		if not busy then break end
 		task.wait(0.1)
 	end
-	for player, id in ids do finish(m, player, npc, id) end
+	local from, n = Vector3.zero, 0
+	for player in m.players do local r = rootOf(player) if r then from += r.Position n += 1 end end
+	if n == 0 then return end
+	opts = table.clone(opts or {})
+	opts.shared, opts.from = true, from / n
+	local g, ids = { next = {}, skip = {}, line = 1 }, {}
+	for player in m.players do ids[player] = begin(m, player, npc, name, lines, opts) together[ids[player]] = g end
+	local skipped, told = false, nil
+	for i, l in lines do
+		g.line, g.next = i, {}
+		if i > 1 then for player, id in ids do if waiting[player] == id then talkRemote:FireClient(player, "line", id, i) end end end
+		local ends = os.clock() + 4 + #(type(l) == "table" and l[1] or l) / 11
+		while os.clock() < ends and not m.over do
+			local here, pressed, skip = 0, 0, 0
+			for player, id in ids do
+				if waiting[player] == id and m.players[player] then
+					here += 1
+					if g.next[player] then pressed += 1 end
+					if g.skip[player] then skip += 1 end
+				end
+			end
+			local need = math.floor(here / 2) + 1
+			local key = i * 1000 + pressed * 100 + skip * 10 + here
+			if key ~= told then
+				told = key
+				for player, id in ids do if waiting[player] == id then talkRemote:FireClient(player, "votes", id, pressed, here, skip, need) end end
+			end
+			if here == 0 or skip >= need then skipped = true end
+			if skipped or pressed >= here then break end
+			task.wait(0.05)
+		end
+		if skipped or m.over then break end
+	end
+	for player, id in ids do together[id] = nil finish(m, player, npc, id) end
 end
 -- a natter in the village, where there's no match
 function Kit.chat(player, npc, name, lines)
@@ -397,10 +438,16 @@ end
 -- everybody gets to the same place (or sits down). After a while the ones who are there can start without the rest
 function Kit.gather(m, o)
 	local line = Kit.addLine(m, o.text, 1)
-	local pos = o.spot and m.spots[o.spot].Position
+	local at = o.at or o.spot and m.spots[o.spot] -- (o.at = a part or a place, instead of a spot)
+	if typeof(at) == "Vector3" then
+		local p = Instance.new("Part")
+		p.Name, p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Transparency, p.Size, p.Position, p.Parent = "GatherHere", true, false, false, false, 1, Vector3.one, at, m.junk
+		at = p
+	end
+	local pos = at and at.Position
 	local radius, started = o.radius or 14, os.clock()
 	local skip
-	if o.spot then Kit.goal(m.spots[o.spot], "go", o.text) end
+	if at then Kit.goal(at, "go", o.text) end
 	while anyoneLeft(m) and not m.over do
 		task.wait(0.25)
 		local here, all = 0, free(m)
@@ -413,10 +460,9 @@ function Kit.gather(m, o)
 			if ok then here += 1 end
 		end
 		line.done, line.need = here, math.max(#all, 1)
-		if #all > 0 and here >= #all then break end
+		if (#all > 0 and here >= #all) or line.skip then break end
 		if here > 0 and not skip and os.clock() - started > (o.patience or 45) then
-			local anchor = o.spot and m.spots[o.spot] or m.spots.GatherFoyer
-			skip = newPrompt(m, anchor, "Start without them", o.text, 1.5, function() skip:SetAttribute("Go", true) end, 14)
+			skip = newPrompt(m, at or m.spots.GatherFoyer, "Go and fetch the others", o.text, 1.5, function() skip:SetAttribute("Go", true) end, 14)
 		end
 		if skip and skip:GetAttribute("Go") then break end
 	end
@@ -425,7 +471,7 @@ function Kit.gather(m, o)
 		for _, p in free(m) do if not near(p, pos, radius + 6) then task.spawn(Kit.moveTo, p, pos + Vector3.new(rng:NextNumber(-3, 3), 0, rng:NextNumber(-3, 3))) end end
 	end
 	Kit.dropLine(m, line)
-	if o.spot then Kit.ungoal(m.spots[o.spot]) end
+	if at then Kit.ungoal(at) end
 	return anyoneLeft(m)
 end
 
@@ -485,6 +531,7 @@ function Kit.twoHands(m, o)
 			for i in spots do if not done[i] and hands[i] == 0 then all = false end end
 			if all and count >= 2 then for i in spots do finish(i, next(people)) end end
 		end
+		if line.skip then for i in spots do finish(i) end end -- (GrandmaDev)
 		local left = 0
 		for i in spots do if not done[i] then left += 1 end end
 		if left == 0 then break end
@@ -510,36 +557,61 @@ function Kit.twoHands(m, o)
 	return anyoneLeft(m)
 end
 
--- somebody's tied up in the cellar: this is how friends get them out (together, on the same knots)
+-- somebody's tied up in the cellar. Getting them out takes three goes: the yarn, the padlock, and then the door has to be heaved up.
+-- Every slip rattles the bars, and she knows that sound. { knots, pins in the lock, how fast the needle goes, how wide the gap is, seconds of heaving }
+local CAGE = { NORMAL = { 5, 3, 1, 40, 2.5 }, HARD = { 6, 4, 1.25, 34, 3.5 }, NIGHTMARE = { 7, 5, 1.5, 30, 4.5 }, TORMENT = { 7, 7, 1.9, 24, 7 } }
 function Kit.rescuePrompt(m)
 	if m.rescue and m.rescue.Parent then return end
-	Kit.goal(m.spots["cellar.CageLock"], "use", "Untie your friend")
-	m.rescue = newPrompt(m, m.spots["cellar.CageLock"], "Untie the yarn", "Cellar cage", 0, function(player)
-		if next(m.captured) == nil then return end
-		local n = m.players[player].role == "Nurse" and 4 or 7
+	local spot = m.spots["cellar.CageLock"]
+	Kit.goal(spot, "use", "Get your friend out")
+	local heaving = false
+	local function setFree(who, helpers)
+		m.rescues += 1
+		Kit.ungoal(spot)
+		local freed = 0
+		for friend, info in m.captured do
+			m.captured[friend], m.players[friend] = nil, info
+			info.safeUntil = os.clock() + 9
+			friend:SetAttribute("Captured", nil)
+			freed += 1
+			task.spawn(Kit.moveTo, friend, spot.Position + Vector3.new(freed * 2 - 4, 0, 4))
+			tell(m, "say", "", who.DisplayName .. " freed " .. friend.DisplayName .. "!", 4)
+		end
+		if freed == 0 then return end
+		for _, p in helpers do
+			local i = m.players[p]
+			if i then i.rescues += freed end
+			Data.stat(p, "saves", freed)
+			Data.add(p, Config.Pay.rescue * freed * m.rules.reward)
+			Data.badge(p, "Hero")
+		end
+	end
+	m.rescue = newPrompt(m, spot, "Pick at the yarn", "Cellar cage", 0, function(player)
+		if next(m.captured) == nil or heaving then return end
+		local c = CAGE[m.modeName] or CAGE.HARD
+		local nurse = m.players[player].role == "Nurse"
 		m.rescues = m.rescues or 0
-		local show = { kind = "knots", title = "Untie them!", hint = "Grab each loose end and yank it the way the arrow points, before the yarn ties itself back up.", n = n, time = n * 2 }
-		Kit.openTask(m, player, { id = "rescue" .. m.rescues, at = m.spots["cellar.CageLock"].Position, show = show, check = function(a) return a == "done" end }, function(who, _, helpers)
-			m.rescues += 1
-			Kit.ungoal(m.spots["cellar.CageLock"])
-			local freed = 0
-			for friend, info in m.captured do
-				m.captured[friend], m.players[friend] = nil, info
-				info.safeUntil = os.clock() + 9
-				friend:SetAttribute("Captured", nil)
-				freed += 1
-				task.spawn(Kit.moveTo, friend, m.spots["cellar.CageLock"].Position + Vector3.new(freed * 2 - 4, 0, 4))
-				tell(m, "say", "", who.DisplayName .. " freed " .. friend.DisplayName .. "!", 4)
-			end
-			if freed > 0 then
-				for _, p in helpers do
-					local i = m.players[p]
-					if i then i.rescues += freed end
-					Data.stat(p, "saves", freed)
-					Data.add(p, Config.Pay.rescue * freed * m.rules.reward)
-					Data.badge(p, "Hero")
-				end
-			end
+		local id = "rescue" .. m.rescues
+		local pins = nurse and math.max(2, c[2] - 1) or c[2]
+		if #Kit.atBench(id) == 0 and Kit.useUp(player, "hairpin") then pins = 0 tell(m, "toast", "The hairpin", "That's the padlock seen to.") end -- (GrandmaItems)
+		local n = nurse and c[1] - 2 or c[1]
+		local show = { kind = "knots", title = "Get them out!", hint = "Yank each loose end the way the arrow points before it ties itself back up." .. (pins > 0 and " Then pick the padlock." or ""), n = n, time = n * 1.8, pins = pins, speed = c[3], wide = c[4] }
+		Kit.openTask(m, player, { id = id, at = spot.Position, show = show, check = function(a) return a == "done" end }, function(who, _, helpers)
+			if next(m.captured) == nil then return end
+			-- and now the door
+			heaving = true
+			m.rescue.Enabled = false
+			tell(m, "say", "", "The padlock's off. Heave the door up!", 3)
+			local heave
+			heave = newPrompt(m, spot, "HEAVE the door up", "Cellar cage", c[5], function(p)
+				heave:Destroy()
+				heaving = false
+				if m.rescue then m.rescue.Enabled = true end
+				Kit.playAt(m, spot.Position, Config.Sounds.door, 1, 60)
+				if not table.find(helpers, p) then table.insert(helpers, p) end
+				setFree(p, helpers)
+			end, 9)
+			heave.PromptButtonHoldBegan:Connect(function(p) Kit.playAt(m, spot.Position, Config.Sounds.creak, 1, 70) if Kit.noise then Kit.noise(m, spot.Position, 45, p) end end)
 		end)
 	end, 9)
 end

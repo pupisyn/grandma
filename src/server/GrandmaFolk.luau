@@ -250,11 +250,35 @@ function Folk.dancers(m)
 	end)
 end
 
----------------------------------------------------------------- EVERYBODY GOES HOME
-function Folk.goHome(m)
+---------------------------------------------------------------- EVERYBODY GOES HOME, on the coach
+-- The ones nearest the door put their coats on and walk out to it; the rest are already in their seats by the time you get there.
+-- Returns straight away, with two functions: is anybody still on their way, and hurry them all up.
+local RIDING = { "chat", "chat", "laugh", "laugh", "clap", "wave", "wave", "tea", "doze" }
+function Folk.goHome(m, coach)
 	m.gone, m.homers = true, {}
 	local door = m.spots.WayOut.Position
-	local outside = m.spots["yard.GoneHome"].Position
+	local seats = {}
+	for _, d in coach:GetChildren() do if d.Name:match("^Rider%d") or d.Name:match("^Stand%d") then table.insert(seats, d) end end
+	table.sort(seats, function(x, y) return x.Name < y.Name end)
+	local function aboard(npc)
+		if not npc.model.Parent then return end
+		local seat = table.remove(seats, 1)
+		if not seat then npc.model:Destroy() return end
+		for _, d in npc.model:GetChildren() do if d.Name == "Held" and d:FindFirstChildOfClass("SpotLight") then d:Destroy() end end
+		npc.aboard = true -- (and no more walking)
+		Kit.stopWalking(npc)
+		npc.act = RIDING[rng:NextInteger(1, #RIDING)]
+		npc.model:SetAttribute("Act", nil)
+		npc.model:SetAttribute("Bye", nil)
+		if seat.Name:match("^Stand") then -- no seats left: holding on in the middle
+			npc.put(seat.Position, seat.Position - coach:GetPivot().RightVector * 10)
+			npc.play("standIdle", rng:NextNumber(0.8, 1.1))
+			npc.model:SetAttribute("Speed", 0)
+			npc.model:SetAttribute("SitStyle", "strap")
+			npc.model:SetAttribute("Standing", true)
+		else npc.sit(seat) end
+		npc.model:SetAttribute("OnCoach", true)
+	end
 	local list = {}
 	for _, g in m.guests do
 		if g.natter then g.natter:Destroy() end
@@ -262,20 +286,24 @@ function Folk.goHome(m)
 		table.insert(m.homers, g)
 	end
 	for _, npc in m.dancers or {} do npc.model:Destroy() end
-	-- the nearest dozen walk to the front door; the rest slip away while it's dark
-	table.sort(list, function(a, b) return (a.npc.root.Position - door).Magnitude < (b.npc.root.Position - door).Magnitude end)
+	table.sort(list, function(x, y) return (x.npc.root.Position - door).Magnitude < (y.npc.root.Position - door).Magnitude end)
 	local walkers = {}
-	for i, g in list do
-		if i % 2 == 1 and #walkers < 12 then table.insert(walkers, g) end
-	end
+	for i, g in list do if i % 3 == 1 and #walkers < 7 then table.insert(walkers, g) end end
 	for _, npc in { m.maureen, m.brenda } do table.insert(walkers, { npc = npc }) end
 	Kit.lockDoor("FrontDoor", false)
 	Kit.openDoor("FrontDoor")
+	local step = coach.DoorSpot.Position
 	local left = #walkers
+	local function on(g) -- (once each)
+		if g.aboard then return end
+		g.aboard = true
+		left -= 1
+		aboard(g.npc)
+	end
 	for i, g in walkers do
 		local npc = g.npc
-		task.delay(i * 0.45, function()
-			if not npc.model.Parent then left -= 1 return end
+		task.delay(0.3 + i * 0.6, function()
+			if g.aboard then return end
 			if npc.seat then
 				local seat = npc.seat
 				local back = seat.Position - seat.CFrame.LookVector * 1.8
@@ -284,27 +312,76 @@ function Folk.goHome(m)
 			npc.model:SetAttribute("Act", nil)
 			npc.model:SetAttribute("Bye", Folk.BYE[rng:NextInteger(1, #Folk.BYE)])
 			Folk.coat(npc)
-			if Kit.walkTo(npc, door, rng:NextNumber(8, 10)) then Kit.walkTo(npc, outside, 9) end
-			if npc.model.Parent and not (Kit.inView and Kit.inView(m, npc.root.Position - V(0, 3, 0))) then npc.model:Destroy() end
-			left -= 1
+			if Kit.walkTo(npc, door, rng:NextNumber(9, 11)) and Kit.walkTo(npc, V(step.X, door.Y, step.Z + 34), 10) then Kit.walkTo(npc, V(step.X, door.Y, step.Z), 10) end
+			on(g)
 		end)
 	end
-	for i, g in list do -- the others, a few at a time, in the dark
+	local n = 0
+	for _, g in list do -- the others, a few at a time, in the dark
 		if not table.find(walkers, g) then
-			task.delay(1 + i * 0.25, function() if g.npc.model.Parent then g.npc.model:Destroy() end end)
+			n += 1
+			task.delay(0.8 + n * 0.12, function()
+				if #seats <= #walkers then g.npc.model:Destroy() else Folk.coat(g.npc) aboard(g.npc) end
+			end)
 		end
 	end
 	task.delay(2, function() if m.dot and m.dot.npc.model.Parent then m.dot.npc.model:Destroy() end end)
-	local t = os.clock()
-	while left > 0 and os.clock() - t < 34 and Kit.anyoneLeft(m) do
-		task.wait(0.5)
-		map:SetAttribute("Crowd", left)
-	end
-	for _, g in walkers do if g.npc.model.Parent then g.npc.model:Destroy() end end
-	for _, g in list do if g.npc.model.Parent then g.npc.model:Destroy() end end
+	task.spawn(function() while m.running and left > 0 do map:SetAttribute("Crowd", left) task.wait(0.5) end map:SetAttribute("Crowd", 0) end)
 	m.maureen, m.brenda = nil, nil
-	map:SetAttribute("Crowd", 0)
+	-- boarding(), and hurry() for when you've waited long enough
+	return function() return left > 0 end, function()
+		for _, g in walkers do if not g.aboard then on(g) end end
+	end
 end
+-- the film's version (GrandmaFilms): everybody's in their coats and in their seats before it starts. Gives back a dozen who'll be seen running for it
+function Folk.allAboard(m, coach)
+	m.gone, m.homers = true, {}
+	local seats = {}
+	for _, d in coach:GetChildren() do if d.Name:match("^Rider%d") or d.Name:match("^Stand%d") then table.insert(seats, d) end end
+	table.sort(seats, function(x, y) return x.Name < y.Name end)
+	local people = {}
+	for _, g in m.guests do
+		if g.natter then g.natter:Destroy() end
+		if not g.taken and g ~= m.dot and g.npc.model.Parent then table.insert(people, g.npc) end
+		table.insert(m.homers, g)
+	end
+	for _, npc in m.dancers or {} do npc.model:Destroy() end
+	if m.dot and m.dot.npc.model.Parent then m.dot.npc.model:Destroy() end
+	for i, npc in { m.maureen or false, m.brenda or false } do if npc then table.insert(people, i, npc) end end
+	m.maureen, m.brenda = nil, nil
+	local runners = {}
+	for i, npc in people do
+		local seat = table.remove(seats, 1)
+		if not seat then npc.model:Destroy() continue end
+		for _, a in { "Act", "Bye", "Calling" } do npc.model:SetAttribute(a, nil) end
+		Kit.stopWalking(npc)
+		Folk.coat(npc)
+		for _, d in npc.model:GetDescendants() do if d:IsA("SpotLight") then d.Shadows, d.Brightness = false, 1.2 end end
+		npc.act = RIDING[rng:NextInteger(1, #RIDING)]
+		if seat.Name:match("^Stand") then -- no seats left: holding on in the middle
+			npc.put(seat.Position, seat.Position - coach:GetPivot().RightVector * 10)
+			npc.play("standIdle", rng:NextNumber(0.8, 1.1))
+			npc.model:SetAttribute("Speed", 0)
+			npc.model:SetAttribute("SitStyle", "strap")
+			npc.model:SetAttribute("Standing", true)
+		else npc.sit(seat) end
+		npc.model:SetAttribute("OnCoach", true)
+		if #runners < 11 and (i <= 2 or i % 2 == 0) then table.insert(runners, npc.model) end
+	end
+	map:SetAttribute("Crowd", 0)
+	return runners
+end
+-- everybody on the coach, for the film. style = what they're doing, who = a player for them all to stare at
+function Folk.riders(m, style, who)
+	for _, c in m.junk:GetChildren() do
+		if c:GetAttribute("OnCoach") then
+			if not c:GetAttribute("Standing") then c:SetAttribute("SitStyle", style) end
+			c:SetAttribute("LookAt", who and who.UserId)
+			c:SetAttribute("FullTurn", who and true or nil)
+		end
+	end
+end
+function Folk.coachGone(m) for _, c in m.junk:GetChildren() do if c:GetAttribute("OnCoach") then c:Destroy() end end end
 
 -- and they never got past the gate: there they all are, downstairs
 function Folk.downstairs(m, sub)

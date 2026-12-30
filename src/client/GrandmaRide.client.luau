@@ -19,7 +19,7 @@ local rgb = Color3.fromRGB
 
 local smooth = Film.smooth
 
-local function play(list)
+local function play(list, voteId)
 	if state.cine then return end
 	state.cine, state.mood, state.moodArea = true, "ride", "lobby" -- (no rain inside the bus until we say so)
 	local camera = workspace.CurrentCamera
@@ -34,9 +34,12 @@ local function play(list)
 	local line = text({ Size = UDim2.fromScale(0.8, 0.06), Position = UDim2.fromScale(0.1, 0.91), TextScaled = true, TextWrapped = true, ZIndex = 8 }, gui)
 	make("UITextSizeConstraint", { MaxTextSize = 28 }, line)
 	local skipped, over = false, false
-	local skip = Ui.button({ Name = "Skip", Size = UDim2.fromOffset(120, 42), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -18, 0, 14), BackgroundColor3 = rgb(50, 36, 34), Text = "Skip  >>", TextSize = 18, ZIndex = 9 }, gui, function() skipped = true end)
+	while not Ui.skipper do task.wait() end -- (GrandmaCinema: it takes a vote)
+	local cine = RS:WaitForChild("GrandmaCine")
+	local skip = Ui.skipper(gui, function() cine:FireServer("skip", voteId) end)
+	Ui.rideVotes = function(id, ...) if id == voteId then skip.votes(...) end end
+	local called = remote.OnClientEvent:Connect(function(kind) if kind == "skip" then skipped = true end end)
 	Ui.freeMouse("ride", true)
-	local keys = UserInputService.InputBegan:Connect(function(i, typing) if not typing and (i.KeyCode == Enum.KeyCode.Space or i.KeyCode == Enum.KeyCode.ButtonA) then skipped = true end end)
 
 	-- the set, and everybody on their seats
 	local bus = Film.bus(list)
@@ -150,7 +153,8 @@ local function play(list)
 		task.wait(0.4)
 	end
 	line.Text, who.Text = "", ""
-	keys:Disconnect()
+	called:Disconnect()
+	Ui.rideVotes = nil
 	if Ui.hush then Ui.hush() end
 	state.eye = nil
 	Ui.freeMouse("ride", false)
@@ -166,15 +170,15 @@ local function play(list)
 	state.cine = nil
 	if Ui.setMood then Ui.setMood(true) end
 	for _, f in { top, bottom } do tween(f, 0.6, { BackgroundTransparency = 1 }) end
-	skip.Visible = false who.Text, line.Text = "", ""
+	skip.close() who.Text, line.Text = "", ""
 	tween(black, 0.9, { BackgroundTransparency = 1 })
 	for _, p in { engine, wet } do tween(p, 0.8, { Volume = 0 }) end
 	task.wait(1)
 	gui:Destroy()
 end
-remote.OnClientEvent:Connect(function(kind, list)
+remote.OnClientEvent:Connect(function(kind, list, voteId)
 	if kind == "play" then
-		local ok, err = pcall(play, list)
+		local ok, err = pcall(play, list, voteId)
 		if not ok then -- never leave anybody stuck in a film
 			warn("Grandma ride:", err)
 			RunService:UnbindFromRenderStep("GrandmaRide")

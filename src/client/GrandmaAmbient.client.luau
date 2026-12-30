@@ -5,7 +5,9 @@ local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local CollectionService = game:GetService("CollectionService")
 local Ui = require(RS:WaitForChild("GrandmaUi"))
-local Wearables = require(RS:WaitForChild("GrandmaWearables"))
+local W = require(RS:WaitForChild("GrandmaWearables"))
+local Look = require(RS:WaitForChild("GrandmaLook"))
+local C = require(RS:WaitForChild("GrandmaCosmetics"))
 local map = workspace:WaitForChild("GrandmaGame")
 local A, rad, sin = CFrame.Angles, math.rad, math.sin
 local function camera() return workspace.CurrentCamera end
@@ -21,10 +23,38 @@ local heads = {}
 tagged("GrandmaStatue", function(m) if m:IsDescendantOf(workspace) then heads[m] = { home = m:GetPivot(), yaw = 0 } end end)
 CollectionService:GetInstanceRemovedSignal("GrandmaStatue"):Connect(function(m) heads[m] = nil end)
 
--- shop dummies wearing the real thing (tag GrandmaStandIn, attribute Hat)
+-- the podiums outside the Lost Property Office: kids wearing the best of today's shelf, turning slowly (tag GrandmaStandIn, attribute Slot)
 local dummies = {}
+local function undress(d) if d.kid then d.kid:Destroy() end for _, r in d.rigs or {} do r.model:Destroy() end if d.sign then d.sign:Destroy() end d.kid, d.look, d.rigs, d.sign = nil, nil, nil, nil end
 tagged("GrandmaStandIn", function(m) if m:IsDescendantOf(workspace) then dummies[m] = {} end end)
-CollectionService:GetInstanceRemovedSignal("GrandmaStandIn"):Connect(function(m) if dummies[m] and dummies[m].rig then dummies[m].rig.model:Destroy() end dummies[m] = nil end)
+CollectionService:GetInstanceRemovedSignal("GrandmaStandIn"):Connect(function(m) if dummies[m] then undress(dummies[m]) end dummies[m] = nil end)
+local function dress(m, d, folder)
+	local day, list = C.day(), {}
+	d.day = day
+	for _, e in C.daily(day) do if e.item.slot ~= "trail" and e.item.slot ~= "torch" then table.insert(list, e) end end
+	local slot = m:GetAttribute("Slot") or 1
+	local e = list[slot]
+	if not e then return end
+	local want, item = { skin = "skin_pyjamas", tone = (day + slot * 2) % #Look.TONES + 1, hair = (day + slot * 3) % #Look.STYLES + 1, hairColour = (day + slot) % #Look.HAIR + 1 }, e.item
+	if item.slot == "skin" then want.skin = item.id elseif item.slot == "head" then want.cover = item.cover end
+	d.kid, d.look = Look.kid(want)
+	d.kid.Parent = folder
+	d.rigs = {}
+	if item.slot ~= "skin" then local r = W.build(item.id) if r then r.model.Parent = folder table.insert(d.rigs, r) end end
+	local plate, near = nil, 9
+	for _, p in m.Parent:GetChildren() do if p.Name == "Plate" and (p.Position - m.Position).Magnitude < near then plate, near = p, (p.Position - m.Position).Magnitude end end
+	if plate then -- what it is, and how much
+		local rarity = C.rarity(item)
+		d.sign = Ui.make("SurfaceGui", { Name = "PodiumSign", Adornee = plate, Face = Enum.NormalId.Front, SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud, PixelsPerStud = 90, LightInfluence = 0.12, MaxDistance = 90 }, folder)
+		local card = Ui.make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(240, 230, 204), BorderSizePixel = 0 }, d.sign)
+		Ui.make("Frame", { Size = UDim2.new(1, 0, 0, 7), BackgroundColor3 = rarity.colour, BorderSizePixel = 0 }, card)
+		Ui.make("UIStroke", { Color = Color3.fromRGB(96, 66, 34), Thickness = 3, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, BorderStrokePosition = Enum.BorderStrokePosition.Inner }, card)
+		Ui.text({ Size = UDim2.new(1, -16, 0.52, -6), Position = UDim2.new(0, 8, 0, 7), FontFace = Ui.TITLE, TextScaled = true, TextColor3 = Color3.fromRGB(58, 34, 26), TextStrokeTransparency = 1, Text = item.name }, card)
+		local cost = Ui.money(card, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -2) }, 19)
+		cost.set(e.price)
+		cost.label.TextColor3, cost.label.TextStrokeTransparency = Color3.fromRGB(120, 40, 30), 1
+	end
+end
 
 -- named parts: bulbs that chase each other, pendulums, a fish, empty rocking chairs. Looked for again now and then, because the map streams in
 local bulbs, pendulums, fish, rockers, blinkers, flickers = {}, {}, {}, {}, {}, {}
@@ -64,14 +94,18 @@ RunService.RenderStepped:Connect(function(dt)
 			end
 		end
 	end
-	if not folder or folder.Parent ~= cam then folder = Instance.new("Folder") folder.Name = "GrandmaShopHats" folder.Parent = cam for _, d in dummies do d.rig = nil end end
+	if not folder or folder.Parent ~= cam then folder = Instance.new("Folder") folder.Name = "GrandmaShopKids" folder.Parent = cam for _, d in dummies do undress(d) d.day = nil end end
+	local dressed = false
 	for m, d in dummies do
-		local head, torso = m:FindFirstChild("Head"), m:FindFirstChild("Torso")
-		if head and torso then
-			local near = (head.Position - eye).Magnitude < 95
-			if near and not d.rig and Wearables.has(m:GetAttribute("Hat") or "") then d.rig = Wearables.build(m:GetAttribute("Hat")) d.rig.model.Parent = folder end
-			if not near and d.rig then d.rig.model:Destroy() d.rig = nil end
-			if d.rig then Wearables.pose(d.rig, { Head = head.CFrame, Torso = torso.CFrame, Floor = torso.Position.Y - 1.8 }, math.clamp(head.Size.Y / 1.2, 0.5, 1.4), t, { speed = 0, dt = dt }) end
+		local far = (m.Position - eye).Magnitude
+		if d.kid and (far > 125 or d.day ~= C.day()) then undress(d) d.day = nil end
+		if far < 110 and not d.day and not dressed then dressed = true dress(m, d, folder) end
+		if d.kid and far < 90 then
+			local floor = m.Position.Y - m.Size.Y / 2
+			d.kid:PivotTo(CFrame.new(m.Position.X, floor + 1.9, m.Position.Z) * A(0, t * 0.55 + (m:GetAttribute("Slot") or 0) * 1.4, 0))
+			local ctx = { speed = 0, dt = dt }
+			if d.look and d.look.busy then d.look.step(t, ctx) end
+			for _, r in d.rigs do W.pose(r, { Head = d.kid.Head.CFrame, Torso = d.kid.UpperTorso.CFrame, Floor = floor, kT = 0.78 }, d.kid.Head.Size.Y / 1.2, t, ctx) end
 		end
 	end
 	for p, home in pendulums do if p.Parent and (home.Position - eye).Magnitude < 60 then local top = CFrame.new(home.Position + Vector3.new(0, 2.7, 0)) p.CFrame = top * CFrame.fromAxisAngle(home.LookVector, 0) * CFrame.fromAxisAngle(home.RightVector, sin(t * 3.1 + home.Position.X) * 0.13) * top:Inverse() * home end end

@@ -110,7 +110,7 @@ local function drawBoard(board)
 		make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(737 + r:NextNumber(-22, 22), 312 + i * 5.4), Size = UDim2.fromOffset(r:NextNumber(150, 228), 3), Rotation = r:NextNumber(-13, 13), BackgroundColor3 = INK_, BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 9 }, sheet)
 	end
 	write({ Size = UDim2.fromOffset(240, 24), Position = UDim2.fromOffset(616, 410), TextSize = 19, TextColor3 = RED, Rotation = -4, Text = "Mabel says: stay out!" })
-	write({ Size = UDim2.fromOffset(240, 90), Position = UDim2.fromOffset(618, 462), TextSize = 17, FontFace = Ui.BODY, TextWrapped = true, Text = "Bingo every night.\nEyes down at seven.\nThe last bus goes at ten." })
+	write({ Size = UDim2.fromOffset(240, 90), Position = UDim2.fromOffset(618, 462), TextSize = 17, FontFace = Ui.BODY, TextWrapped = true, Text = "Bingo every night.\nEyes down at seven sharp.\nThere is no bus home." })
 	local spot = map.Hall.Spots:FindFirstChild("MapSpot")
 	redDot(page, FLOORS.ground, spot and spot.Position or board.Position, 18, "YOU ARE HERE", RED, 12)
 end
@@ -216,11 +216,18 @@ make("UIGradient", { Transparency = NumberSequence.new(1, 0) }, underline)
 local floorLabel = text({ Name = "Floor", Size = UDim2.new(1, -20, 0, 22), Position = UDim2.fromOffset(0, 58), TextSize = 17, TextColor3 = Ui.GOLD, TextXAlignment = Enum.TextXAlignment.Right }, box)
 local FLOORWORD = { house = "ground floor", attic = "upstairs", cellar = "downstairs", sub = "a long way down", yard = "outside" }
 local at, writing = nil, 0
+task.spawn(function() -- (the time goes by while you stand there)
+	while true do
+		task.wait(1)
+		local rest = floorLabel.Text:match("   %-   (.+)$")
+		if rest and Ui.clockWords then floorLabel.Text = Ui.clockWords() .. "   -   " .. rest end
+	end
+end)
 local function announce(name, floor)
 	writing += 1
 	local n = writing
 	name = name:gsub("^%l", string.upper)
-	nameLabel.Text, floorLabel.Text = name, floor
+	nameLabel.Text, floorLabel.Text = name, (Ui.clockWords and Ui.clockWords() .. "   -   " or "") .. floor
 	nameLabel.MaxVisibleGraphemes, underline.Size = 0, UDim2.fromOffset(0, 2)
 	shrink.Scale = 1
 	tween(box, 0.2, { GroupTransparency = 0 })
@@ -259,7 +266,7 @@ task.spawn(function()
 		local name = Place.roomName(root.Position)
 		if name and name ~= at then
 			at = name
-			announce(name, FLOORWORD[area] or "")
+			announce(name, name == "the balcony" and "upstairs" or FLOORWORD[area] or "")
 		end
 	end
 end)

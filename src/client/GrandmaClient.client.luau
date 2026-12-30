@@ -257,7 +257,7 @@ PromptService.PromptShown:Connect(function(prompt, inputType)
 		set(holding and math.clamp((os.clock() - holding) / math.max(0.05, prompt.HoldDuration), 0, 1) or 0)
 		local holder = prompt.Parent
 		local pos = holder and (holder:IsA("BasePart") and holder.Position or holder:IsA("Attachment") and holder.WorldPosition)
-		if not pos or Ui.anyOpen() or state.talking or state.cine then group.Visible = false return end
+		if not pos or Ui.anyOpen() or state.talking or state.cine or state.bay then group.Visible = false return end
 		local v, onScreen = camera:WorldToViewportPoint(pos)
 		group.Visible = onScreen and me:GetAttribute("Hiding") == nil
 		local view = camera.ViewportSize
@@ -293,7 +293,7 @@ end
 local nextGlow = 0
 RunService.Heartbeat:Connect(function()
 	camera = workspace.CurrentCamera
-	safe.Visible = not state.cine and not state.title and not state.talking -- nothing in the way of a film
+	safe.Visible = not state.cine and not state.title and not state.talking and not state.bay -- nothing in the way of a film
 	local now = os.clock()
 	staminaFill.Size = UDim2.fromScale(state.stamina, 1)
 	staminaFill.BackgroundColor3 = state.tired and BLOOD or BONE
@@ -467,6 +467,9 @@ function on.read(title, words)
 	paperId += 1
 	local id = paperId
 	paperTitle.Text, paperWords.Text = title, words
+	local meter = safe:FindFirstChild("NoiseMeter") -- (over on the other side, if the noise meter's there)
+	local right = meter and meter:IsA("CanvasGroup") and meter.GroupTransparency < 0.9
+	paper.Position, paper.Rotation = right and UDim2.new(1, -416, 0.525, 0) or UDim2.new(0, 36, 0.56, 0), right and 2 or -2
 	tween(paper, 0.25, { GroupTransparency = 0 })
 	oneShot(Config.Sounds.tap, 0.3, 1.6)
 	task.delay(4 + #words / 22, function() if id == paperId then tween(paper, 0.5, { GroupTransparency = 1 }) end end)
@@ -534,8 +537,8 @@ function on.snared()
 	on.say("", "You're tangled in her yarn!", 2.2)
 end
 function on.jumpscare(model)
-	oneShot(Config.Stingers[math.random(1, #Config.Stingers)], 1.2)
-	Ui.shake(1, 1.6)
+	oneShot(Config.Sounds.stab, 1.1)
+	Ui.shake(0.6, 0.6)
 	state.scaring = true
 	gui:SetAttribute("Scare", os.clock()) -- closes any puzzle
 	local head = model and model:FindFirstChild("Head")
@@ -547,18 +550,31 @@ function on.jumpscare(model)
 	end
 	local lampPart = make("Part", { Anchored = true, CanCollide = false, CanQuery = false, Transparency = 1, Size = Vector3.one * 0.1 }, workspace)
 	make("PointLight", { Range = 7, Brightness = 1.6, Color = rgb(255, 214, 180) }, lampPart)
-	local size, t0 = head.Size.Y, os.clock()
-	while os.clock() - t0 < 1.25 and head.Parent do
+	local size, t0, from, bitten = head.Size.Y, os.clock(), camera.CFrame, false
+	model:SetAttribute("Face", "wrong") -- (GrandmaFaces)
+	while os.clock() - t0 < 1.75 and head.Parent do
 		local t = os.clock() - t0
-		local k = Ui.settings.shakeOn == false and 0 or 0.12
-		local at = head.CFrame * CFrame.new(math.noise(t * 14, 0) * k, 0.05 + math.noise(0, t * 14) * k, -(1.35 * size + 0.9) + t * 0.7)
-		camera.CFrame = CFrame.lookAt(at.Position, head.Position)
+		local k = Ui.settings.shakeOn == false and 0 or (bitten and 0.3 or 0.07)
+		local grab, bite = math.clamp(t / 0.22, 0, 1), math.clamp((t - 1.18) / 0.13, 0, 1) -- spun round to face her... a long look... and she goes for you
+		grab, bite = 1 - (1 - grab) ^ 3, bite * bite
+		if t > 1.18 and not bitten then
+			bitten = true
+			model:SetAttribute("Face", "scream")
+			if Ui.scream then Ui.scream(1.15) end
+			Ui.shake(1.3, 0.8)
+			if Ui.settings.flashes ~= false then cover.BackgroundColor3, cover.BackgroundTransparency = rgb(90, 0, 0), 0.55 tween(cover, 0.3, { BackgroundTransparency = 1 }) end
+		end
+		local at = head.CFrame * CFrame.new(math.noise(t * 14, 0) * k, -0.25 + bite * 0.2 + math.noise(0, t * 14) * k, -(1.35 * size + 1.5) + t * 0.45 + bite * (0.62 * size + 0.55))
+		camera.CFrame = from:Lerp(CFrame.lookAt(at.Position, head.Position) * CFrame.Angles(0, 0, math.noise(t * 5, 7) * 0.2 * (1 + bite * 2)), grab)
 		lampPart.CFrame = camera.CFrame * CFrame.new(0.5, 0.9, 0.2)
 		for d in hidden do d.LocalTransparencyModifier = 1 end
-		camera.FieldOfView = 62
+		camera.FieldOfView = 62 - math.min(t, 1.18) * 10 + bite * 34
 		RunService.RenderStepped:Wait()
 	end
-	cover.BackgroundTransparency = 0
+	cover.BackgroundColor3, cover.BackgroundTransparency = Color3.new(0, 0, 0), 0
+	model:SetAttribute("Face", nil)
+	oneShot(Config.Sounds.snap, 1.2, 0.8)
+	oneShot(Config.Sounds.heartbeat, 1.2, 0.9, 4)
 	lampPart:Destroy()
 	state.scaring = false
 	camera.CameraType = Enum.CameraType.Custom
@@ -575,15 +591,9 @@ end
 function on.spectate(watching, title)
 	state.spectating = watching
 	vitals.Visible = false
-	if not watching then return end
+	if not watching then if Ui.watch then Ui.watch(false) end return end
 	if title then showCard("", title, "Watch your friends", 3) end
-	while state.spectating do
-		for _, p in Players:GetPlayers() do
-			local hum = p ~= me and p:GetAttribute("InMatch") and p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-			if hum then camera.CameraSubject = hum break end
-		end
-		task.wait(0.5)
-	end
+	if Ui.watch then Ui.watch(true) end -- (GrandmaWatch)
 end
 function on.ending(e) -- the film and the slip are in GrandmaEnding
 	state.hunted, state.spectating, state.ending = false, false, true
@@ -594,15 +604,22 @@ function on.ending(e) -- the film and the slip are in GrandmaEnding
 	oneShot(e.good and Config.Sounds.gavel or Config.Sounds.stinger, 0.9)
 	if Ui.showEnding then Ui.showEnding(e) end
 end
--- the camera is taken for a moment, to show you something: two places for it to be, two places for it to look
-function on.watch(a, lookA, b, lookB, secs, fov)
-	if state.cine or state.title or state.scaring then return end
-	state.cine = true
-	local bars = {}
-	for _, y in { 0, 1 } do
-		local f = make("Frame", { AnchorPoint = Vector2.new(0, y), Position = UDim2.fromScale(0, y), Size = UDim2.fromScale(1, 0), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 16 }, gui)
-		tween(f, 0.4, { Size = UDim2.fromScale(1, 0.12) })
-		table.insert(bars, f)
+-- the camera is taken for a moment, to show you something: two places for it to be, two places for it to look.
+-- Send another one before it's finished and it cuts straight to that. mood = the light to see it in (GrandmaAtmosphere's MOODS)
+local shots, bars = 0, {}
+function on.watch(a, lookA, b, lookB, secs, fov, mood)
+	if (state.cine and not state.watching) or state.title or state.scaring then return end
+	shots += 1
+	local mine, first = shots, not state.watching
+	state.cine, state.watching = true, true
+	state.mood = mood
+	if Ui.setMood then Ui.setMood(true) end
+	if first then
+		for i, y in { 0, 1 } do
+			local f = make("Frame", { AnchorPoint = Vector2.new(0, y), Position = UDim2.fromScale(0, y), Size = UDim2.fromScale(1, 0), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 16 }, gui)
+			tween(f, 0.4, { Size = UDim2.fromScale(1, 0.12) })
+			bars[i] = f
+		end
 	end
 	local params = RaycastParams.new()
 	local skip = { map:FindFirstChild("MatchStuff") }
@@ -614,17 +631,22 @@ function on.watch(a, lookA, b, lookB, secs, fov)
 	end
 	a, b = clear(lookA, a), clear(lookB, b)
 	local from, t0, zoom = camera.CFrame, os.clock(), camera.FieldOfView
+	RunService:UnbindFromRenderStep("GrandmaWatch")
 	RunService:BindToRenderStep("GrandmaWatch", Enum.RenderPriority.Camera.Value + 4, function()
 		local t = os.clock() - t0
-		local x, k = math.clamp(t / secs, 0, 1), math.clamp(t / 0.5, 0, 1)
+		local x, k = math.clamp(t / secs, 0, 1), first and math.clamp(t / 0.5, 0, 1) or 1
 		x, k = x * x * (3 - 2 * x), k * k * (3 - 2 * k)
 		camera.CameraType = Enum.CameraType.Scriptable
 		camera.CFrame = from:Lerp(CFrame.lookAt(a:Lerp(b, x), lookA:Lerp(lookB, x)), k)
 		camera.FieldOfView = zoom + ((fov or 52) - zoom) * k
 	end)
-	while os.clock() - t0 < secs and not state.scaring and not state.ending do task.wait() end
+	while mine == shots and os.clock() - t0 < secs and not state.scaring and not state.ending do task.wait() end
+	if mine ~= shots then return end -- (the next shot's got it)
 	RunService:UnbindFromRenderStep("GrandmaWatch")
+	state.watching, state.mood = nil, nil
+	if Ui.setMood then Ui.setMood(true) end
 	for _, f in bars do tween(f, 0.4, { Size = UDim2.fromScale(1, 0) }) task.delay(0.5, f.Destroy, f) end
+	bars = {}
 	if state.ending then return end
 	state.cine = nil
 	if state.scaring then return end

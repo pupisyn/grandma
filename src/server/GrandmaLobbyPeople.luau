@@ -21,11 +21,12 @@ local remote, lobby, Data, newNPC = Kit.remote, Kit.lobby, Kit.Data, Kit.newNPC
 		Players.PlayerRemoving:Connect(function(player) at[player] = nil end)
 		prompt.Parent = npc.root
 	end
-	local function opener(part, text, object, window)
+	local function opener(part, text, object, window, tab)
+		if not part then return end
 		local prompt = Instance.new("ProximityPrompt")
 		prompt.Style = Enum.ProximityPromptStyle.Custom
 		prompt.ActionText, prompt.ObjectText, prompt.MaxActivationDistance, prompt.RequiresLineOfSight = text, object, 11, false
-		prompt.Triggered:Connect(function(player) remote:FireClient(player, "menu", window) end)
+		prompt.Triggered:Connect(function(player) remote:FireClient(player, "menu", window, tab) end)
 		prompt.Parent = part
 	end
 	local w = newNPC("Whitlock", folder)
@@ -50,7 +51,8 @@ local remote, lobby, Data, newNPC = Kit.remote, Kit.lobby, Kit.Data, Kit.newNPC
 	local brenda = newNPC("Brenda", folder)
 	brenda.put(lobby.Garden.BrendaSpot.Position, lobby.Garden.ShopSpot.Position)
 	brenda.play("elderIdle")
-	opener(lobby.Garden.ShopSpot, "Try things on", "Lost Property", "shop")
+	opener(lobby.Garden.ShopSpot, "Look at today's shelf", "Lost Property", "shop", "today")
+	opener(lobby.Garden:FindFirstChild("CaseSpot", true), "Open a case", "The cases", "shop", "cases")
 	opener(lobby.Garden.LedgerBook, "Read", "The Ledger", "ledger")
 	opener(lobby.Boards.MyStats.Face, "See more", "Your stats", "stats")
 	local gran = newNPC("Grandma", folder)
@@ -68,7 +70,7 @@ local remote, lobby, Data, newNPC = Kit.remote, Kit.lobby, Kit.Data, Kit.newNPC
 	vicar.play("standIdle")
 	talker(vicar, "The Vicar", { "Thirty-one stones. I did the services myself. There was nobody in any of them.", "I've dug a thirty-second. Just to be tidy." })
 	local farmer = newNPC("Clive", folder)
-	farmer.put(Vector3.new(397, 6.1, -22), Vector3.new(400, 6, 20))
+	farmer.put(Vector3.new(393.5, 6.1, -12.5), Vector3.new(400, 6, 20)) -- (not in front of a bay: he'd be stood in the bus film)
 	farmer.play("standIdle")
 	talker(farmer, "Clive", { "Clive! I drive the bus! Best job in the world, apart from the sheep!", "I drop 'em at the hall every week. Funny... I never seem to pick many up." })
 	local flowers = newNPC("V06", folder)

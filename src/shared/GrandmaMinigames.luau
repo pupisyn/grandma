@@ -659,7 +659,7 @@ function games.knots(s, show)
 					s.shake(0.12)
 					s.ease(k.model, k.home * CFrame.Angles(0, 0, 2) + V(0, -13, 2), 3.5)
 					current += 1
-					if current > n then s.busy = true s.send("done") else aim() end
+					if current > n then s.busy = true if (show.pins or 0) > 0 then s.padlock() else s.send("done") end else aim() end
 				else
 					pull = nil
 					ends -= 0.7
@@ -671,7 +671,70 @@ function games.knots(s, show)
 			up = function() held, pull = false, nil end,
 		})
 	end
+	-- THE PADLOCK. A needle goes round and round. Press when it's in the green. Miss, and it rattles, and she'll have heard that
+	function s.padlock()
+		local C, R = V(0, -0.5, 2.6), 1.75
+		local BRASS, STEEL = rgb(176, 128, 56), rgb(120, 122, 128)
+		local METAL = Enum.Material.Metal
+		local function bit(shape, size, at, colour, material) return s.part({ Shape = shape, Size = size, CFrame = s.world(typeof(at) == "CFrame" and at or CFrame.new(at)), Color = colour, Material = material or METAL }) end
+		local FLATON = CFrame.Angles(0, math.pi / 2, 0)
+		local body = bit(Enum.PartType.Block, V(5.4, 5.6, 1.2), C + V(0, 0, -0.9), BRASS)
+		for _, x in { -1.5, 1.5 } do bit(Enum.PartType.Block, V(0.6, 2.6, 0.6), C + V(x, 3.8, -0.9), STEEL) end
+		bit(Enum.PartType.Block, V(3.6, 0.6, 0.6), C + V(0, 5.1, -0.9), STEEL)
+		bit(Enum.PartType.Cylinder, V(0.2, R * 2 + 0.9, R * 2 + 0.9), CFrame.new(C + V(0, 0, -0.3)) * FLATON, STEEL)
+		local face = bit(Enum.PartType.Cylinder, V(0.2, R * 2 + 0.5, R * 2 + 0.5), CFrame.new(C + V(0, 0, -0.2)) * FLATON, rgb(26, 22, 24), Enum.Material.SmoothPlastic)
+		local gap = {}
+		for i = 1, 7 do gap[i] = bit(Enum.PartType.Block, V(0.26, 0.55, 0.1), C, rgb(120, 230, 120), Enum.Material.Neon) end
+		local needle = bit(Enum.PartType.Block, V(0.1, R + 0.1, 0.1), C, rgb(240, 80, 60), Enum.Material.Neon)
+		bit(Enum.PartType.Cylinder, V(0.3, 0.6, 0.6), CFrame.new(C + V(0, 0, 0.05)) * FLATON, BRASS)
+		local lamps = {}
+		for i = 1, show.pins do lamps[i] = bit(Enum.PartType.Ball, V(0.42, 0.42, 0.42), C + V((i - (show.pins + 1) / 2) * 0.62, 2.32, -0.2), rgb(70, 40, 36), Enum.Material.SmoothPlastic) end
+		local done, at, a0, way, t0, wide = 0, 0, 0, 1, os.clock(), show.wide or 34
+		local speed = 175 * (show.speed or 1)
+		local function where() return a0 + way * (os.clock() - t0) * speed end
+		local function next_() a0, t0, way = where() % 360, os.clock(), -way at = (a0 + way * (110 + math.random() * 170)) % 360 end
+		local function light() for i, l in lamps do local on = i <= done l.Color = on and rgb(120, 230, 120) or rgb(70, 40, 36) l.Material = on and Enum.Material.Neon or Enum.Material.SmoothPlastic end end
+		next_()
+		s.sound("ratchet", 0.7, 1, 0.8)
+		s.caption("Now the padlock. Press when the needle's in the green!")
+		s.oops = "It rattled. She'll have HEARD that."
+		local function got()
+			done += 1
+			light()
+			s.sound("clink", 0.7, 0.9 + done * 0.12)
+			s.shake(0.06)
+			speed *= 1.1
+			wide = math.max(15, wide - 2.5)
+			next_()
+			if done >= show.pins then
+				s.sound("ratchet", 1, 0.7, 1)
+				s.ease(body, s.home(body) + V(0, -14, 0), 2)
+			end
+		end
+		local function missed()
+			done = math.max(0, done - 1)
+			light()
+			s.shake(0.5)
+			s.sound("boards", 0.8, 1.3, 0.6)
+			next_()
+		end
+		function s.key(k) if k == "1" then got() elseif k == "0" then missed() end end -- (a friend's press)
+		local last = 0
+		s.grab(face, { solo = true, enabled = function() return done < show.pins end, down = function()
+			if os.clock() - last < 0.25 then return end
+			last = os.clock()
+			local off = math.abs(wrap(where() - at))
+			if off < wide / 2 + 3 then s.tell("1") got() if done >= show.pins then task.wait(0.45) s.send("done") end
+			else s.tell("0") missed() s.send("slip") end
+		end })
+		s.every(function()
+			local a = math.rad(where())
+			needle.CFrame = s.world(CFrame.new(C + V(0, 0, 0)) * CFrame.Angles(0, 0, -a) * CFrame.new(0, R / 2, 0))
+			for i, g in gap do local b = math.rad(at + (i - 4) / 6 * wide) g.CFrame = s.world(CFrame.new(C + V(0, 0, -0.06)) * CFrame.Angles(0, 0, -b) * CFrame.new(0, R - 0.05, 0)) end
+		end)
+	end
 	s.every(function(_, t)
+		if s.busy then s.clock(1) s.show(arrow, false) for _, rod in tail do rod.Transparency = 1 end return end
 		local k = all[current]
 		local left = ends - os.clock()
 		s.clock(math.clamp(left / show.time, 0, 1))
@@ -752,21 +815,104 @@ function games.piano(s, show)
 end
 
 ---------------------------------------------------------------- TEETH: brush till they shine, wipe the steam... and look who's there
+-- That's YOU in the mirror, in whatever you're wearing, with your own hand on the brush. And that's the bathroom behind you.
+-- There was nobody in it a minute ago.
 function games.teeth(s, show)
 	local set = s.set
-	local brush, sleeve, gran = set.Brush, set.Sleeve, set.Gran
+	local Players, RS, RunService = game:GetService("Players"), game:GetService("ReplicatedStorage"), game:GetService("RunService")
+	local Film = require(RS:WaitForChild("GrandmaFilm"))
+	local me = Players.LocalPlayer
+	local brush, sleeve = set.Brush, set.Sleeve
 	local brushHome, sleeveHome = s.home(brush), s.home(sleeve)
+	-- take the glass out: there's a whole room in there
+	local tile, stuff = set.Wall.Color, set.Wall.Material
+	local OUT = { Wall = 1, Glass = 1, Face = 1, EyeW = 1, Eye = 1, Hair = 1, HairBack = 1, Tuft = 1, Fringe = 1, Cowlick = 1, Brow = 1, Cheek = 1, Freckle = 1, Shine = 1, Nose = 1, Neck = 1, Pyjama = 1, Collar = 1, Ear = 1, EarIn = 1, Gran = 1 }
+	for _, d in set:GetChildren() do if OUT[d.Name] or d.Name == "Grout" and math.abs(s.home(d).X) < 4.8 then d:Destroy() end end
+	local function slab(size, at, colour, material) return s.part({ Size = size, CFrame = s.world(CFrame.new(at)), Color = colour or tile, Material = material or stuff }) end
+	slab(V(12, 20, 0.4), V(-10.9, 0, -2)) slab(V(12, 20, 0.4), V(10.9, 0, -2)) slab(V(9.8, 6, 0.4), V(0, 7.6, -2)) slab(V(9.8, 6, 0.4), V(0, -6.6, -2))
+	slab(V(9.8, 6, 0.4), V(0, -6.6, -0.35)) slab(V(9.8, 0.3, 1.9), V(0, -3.65, -1.1)) -- (the shelf under the mirror)
+	local GREEN = rgb(96, 116, 104)
+	slab(V(40, 30, 1), V(0, 2, -44), GREEN, Enum.Material.Marble) slab(V(1, 30, 44), V(-17, 2, -23), GREEN, Enum.Material.Marble) slab(V(1, 30, 44), V(17, 2, -23), GREEN, Enum.Material.Marble)
+	slab(V(36, 1, 44), V(0, -12, -23), rgb(70, 64, 60), Enum.Material.Slate) slab(V(36, 1, 44), V(0, 15, -23), rgb(60, 62, 60), Enum.Material.SmoothPlastic)
+	for i = 0, 3 do slab(V(6.4, 19, 0.5), V(11.6, -2, -12 - i * 8.4), rgb(74, 52, 42), Enum.Material.Wood) slab(V(0.5, 18, 6.6), V(8.6, -1.4, -16.2 - i * 8.4), i == 2 and rgb(20, 14, 14) or rgb(92, 62, 48), Enum.Material.Wood) end -- the cubicles
+	slab(V(9.6, 21, 0.4), V(-6.4, -1.5, -43.4), rgb(10, 8, 9), Enum.Material.SmoothPlastic) -- the way out, and it's dark out there
+	for _, x in { -11.5, -1.3 } do slab(V(0.7, 21.6, 0.9), V(x, -1.2, -43.2), rgb(64, 40, 32), Enum.Material.Wood) end
+	local far = s.part({ Size = V(0.2, 0.2, 0.2), Transparency = 1, CFrame = s.world(CFrame.new(-3, 11, -24)) })
+	local tube = Instance.new("PointLight") tube.Color, tube.Range, tube.Brightness, tube.Shadows, tube.Parent = rgb(206, 226, 206), 40, 0.75, false, far
+	s.lights[tube] = 0.75
+	slab(V(9, 0.4, 0.8), V(-3, 13.6, -24), rgb(226, 236, 226), Enum.Material.Neon)
+
+	-- YOU
+	local kid = Film.kid(me, set)
+	local arm, head, frontZ = nil, nil, -0.95
+	local base, tilt = nil, 0
+	if kid then
+		local m = kid.model
+		m:ScaleTo(m:GetScale() * 5)
+		local root, hum = m:FindFirstChild("HumanoidRootPart"), m:FindFirstChildOfClass("Humanoid")
+		head = m:FindFirstChild("Head")
+		root.Anchored, hum.EvaluateStateMachine = true, false
+		for _, d in m:GetDescendants() do if d:IsA("Light") then d.Enabled = false elseif d.Name == "Look" and d:IsA("BasePart") then d.CastShadow = false end end
+		local hang = root.CFrame:ToObjectSpace(head.CFrame)
+		base = s.world(CFrame.new(0, 0.85, frontZ - head.Size.Z / 2) * CFrame.Angles(0, math.pi, 0)) * hang:Inverse()
+		root.CFrame = base
+		arm = Film.arm(m, "Left") -- (it's a mirror)
+		for _, d in sleeve:GetDescendants() do -- and it's your own sleeve
+			if d:IsA("BasePart") then
+				local hand, lower = m:FindFirstChild("LeftHand"), m:FindFirstChild("LeftUpperArm")
+				local skin = d.Color.R > 0.6 and d.Color.G > 0.5
+				if skin and hand then d.Color = hand.Color elseif lower then d.Color = lower.Color:Lerp(Color3.new(0, 0, 0), 0.15) end
+			end
+		end
+	end
+
+	-- HER
+	local gran, granHang, reachL, reachR
+	local real
+	local match = workspace:FindFirstChild("GrandmaGame") and workspace.GrandmaGame:FindFirstChild("MatchStuff")
+	for _, c in match and match:GetChildren() or {} do if c:GetAttribute("Kind") == "Grandma" and c:FindFirstChild("Head") then real = c break end end
+	if real then
+		real.Archivable = true
+		gran = real:Clone()
+		for _, n in { "At", "LookAt", "LookAtPos", "Talking", "Speed", "State", "Hunting", "SitStyle" } do gran:SetAttribute(n, nil) end
+		for _, d in gran:GetDescendants() do
+			if d:IsA("BasePart") then d.CanCollide, d.CanQuery, d.LocalTransparencyModifier = false, false, 0
+			elseif d:IsA("ProximityPrompt") or d:IsA("AudioPlayer") or d:IsA("AudioEmitter") then d:Destroy() end
+		end
+		gran.HumanoidRootPart.Anchored = true
+		gran.Parent = set
+		gran:ScaleTo(gran:GetScale() * 3.4)
+		granHang = gran.HumanoidRootPart.CFrame:ToObjectSpace(gran.Head.CFrame)
+		local animator = gran:FindFirstChildOfClass("Humanoid"):FindFirstChildOfClass("Animator") or Instance.new("Animator", gran:FindFirstChildOfClass("Humanoid"))
+		local idle = Instance.new("Animation") idle.AnimationId = require(RS:WaitForChild("GrandmaConfig")).anim("granIdle") idle.Parent = gran
+		pcall(function() local t = animator:LoadAnimation(idle) t.Looped = true t:Play(0) end)
+		reachL, reachR = Film.arm(gran, "Left"), Film.arm(gran, "Right")
+	end
+	local near = false
+	local function her(x, y, z, face, lean) -- put her head there
+		if not gran then return end
+		gran:SetAttribute("Face", face)
+		gran.HumanoidRootPart.CFrame = s.world(CFrame.new(x, y, z) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(lean or 0, 0, 0)) * granHang:Inverse()
+	end
+	her(0, -200, -20)
+
 	local teeth, clean, left = {}, {}, 12
 	local steam, wiped, cells = {}, {}, 20
 	local phase = "brush"
 	local last = os.clock()
 	for i = 1, 12 do teeth[i], clean[i] = set["Tooth" .. i], 0 end
 	for i = 1, 20 do steam[i] = set["Steam" .. i] end
-	s.show(gran, false)
-	local function near(part, p, d)
+	local foam = {}
+	for i = 1, 22 do -- toothpaste
+		local a_ = i / 22 * math.pi * 2 + (i % 3) * 0.12
+		local size = 0.4 + (i * 7 % 5) * 0.13
+		foam[i] = s.part({ Shape = Enum.PartType.Ball, Size = Vector3.one * size, Color = rgb(246, 250, 252), Material = Enum.Material.SmoothPlastic, Transparency = 1, CastShadow = false, CFrame = s.world(CFrame.new(math.cos(a_) * (2.15 + i % 2 * 0.2), -0.78 + math.sin(a_) * (1.1 + i % 2 * 0.15) - 0.1, -0.5)) })
+	end
+	local function closeTo(part, p, d)
 		local q = s.home(part).Position
 		return math.abs(q.X - p.X) < d and math.abs(q.Y - p.Y) < d
 	end
+	local function flick(secs) s.dim(secs) s.sound("zap", 0.25, 0.8, 0.3) end
 	local function fog()
 		phase = "fog"
 		s.caption("The mirror's steaming up...")
@@ -775,8 +921,9 @@ function games.teeth(s, show)
 			for k = 1, 12 do
 				task.wait(0.09)
 				if not s.alive then return end
-				for _, c in steam do c.Transparency = 1 - k / 12 * 0.86 end
+				for _, c in steam do c.Transparency = 1 - k / 12 * 0.94 end
 			end
+			her(0, -200, -20)
 			phase = "wipe"
 			s.caption("Wipe it with your sleeve!")
 		end)
@@ -785,14 +932,25 @@ function games.teeth(s, show)
 		phase = "boo"
 		s.caption("")
 		task.spawn(function()
-			task.wait(0.7)
+			task.wait(0.55)
 			if not s.alive then return end
-			s.show(gran, true)
+			flick(0.3)
+			task.wait(0.2)
+			near = true
+			for _, n in { "Mouth", "Lip", "Lip2" } do if set:FindFirstChild(n) then set[n].Transparency = 1 end end
+			for i = 1, 12 do teeth[i].Transparency = 1 end
+			her(3.3, 2.9, -8.2, "wrong", -0.1)
+			local lit = s.part({ Size = V(0.2, 0.2, 0.2), Transparency = 1, CFrame = s.world(CFrame.new(3.2, 4, -1.6)) })
+			local glow = Instance.new("PointLight") glow.Color, glow.Range, glow.Brightness, glow.Shadows, glow.Parent = rgb(226, 236, 255), 12, 1.5, false, lit
 			s.sound("static", 0.9, 0.7, 1.6)
-			s.sound("squeal", 0.5, 0.6, 1)
+			s.sound("stab", 0.9, 0.8)
 			s.shake(1)
-			s.dim(0.25)
-			task.wait(1.5)
+			s.speak("Grandma?", "Good. Nice. Clean. Teeth.")
+			s.caption("\"Good. Nice. Clean. Teeth.\"")
+			task.wait(2.6)
+			if not s.alive then return end
+			s.dim(1)
+			task.wait(0.35)
 			if s.alive then s.send("done") end
 		end)
 	end
@@ -803,7 +961,7 @@ function games.teeth(s, show)
 		if phase == "brush" then
 			s.ease(brush, CFrame.new(p.X, p.Y, 0.05), 25)
 			for i = 1, 12 do
-				if clean[i] < 1 and near(teeth[i], p, 0.55) then
+				if clean[i] < 1 and closeTo(teeth[i], p, 0.55) then
 					clean[i] += dt * 5
 					teeth[i].Color = rgb(214, 180, 80):Lerp(rgb(252, 252, 250), math.min(1, clean[i]))
 					if math.random() < dt * 9 then s.sound("tap", 0.2, 2.2, 0.15) end
@@ -812,6 +970,10 @@ function games.teeth(s, show)
 						teeth[i].Material = Enum.Material.Neon
 						task.delay(0.25, function() if s.alive then teeth[i].Material = Enum.Material.SmoothPlastic end end)
 						s.sound("clink", 0.3, 1.8)
+						for n = 1, 22 do if n <= (12 - left) * 1.9 then foam[n].Transparency = 0.05 end end
+						if left == 8 then flick(0.16) her(-6.2, 4.4, -42, "blank") -- somebody's in the doorway
+						elseif left == 4 then flick(0.16) her(-3.9, 5, -25, "tight") s.sound("floorCreak", 0.5, 0.9, 1.4)
+						elseif left == 1 then flick(0.2) her(0, -200, -20) end -- ...and now there isn't
 						if left == 0 then fog() end
 					end
 				end
@@ -819,7 +981,7 @@ function games.teeth(s, show)
 		elseif phase == "wipe" then
 			s.ease(sleeve, CFrame.new(p.X, p.Y, 0.6), 25)
 			for i = 1, 20 do
-				if not wiped[i] and near(steam[i], p, 1.3) then
+				if not wiped[i] and closeTo(steam[i], p, 1.3) then
 					wiped[i] = true
 					steam[i].Transparency = 1
 					cells -= 1
@@ -836,6 +998,385 @@ function games.teeth(s, show)
 	end
 	s.grab("Sheet", { at = V(0, 0, 0.6), normal = V(0, 0, 1), down = function(_, p) last = os.clock() - 0.03 touch(p) end, move = function(_, p) touch(p) end })
 	s.caption("Hold and scrub every tooth")
+
+	-- your hand's on the brush, and your head goes with it
+	local up, duck = 0, 0
+	local posing
+	posing = RunService.PreSimulation:Connect(function(dt)
+		if not s.alive then posing:Disconnect() return end
+		local q = s.home(brush).Position
+		if arm and kid.model.Parent then
+			up += ((phase == "brush" and 1 or 0) - up) * math.min(1, dt * 7)
+			local out_ = s.world(CFrame.new()).Rotation
+			arm(s.world(CFrame.new(q + V(1.75, -0.75, -0.55))).Position, out_ * V(1, -0.7, 0.4), up, out_ * V(-1, 0.42, 0.15))
+		end
+		if near and gran and gran.Parent and kid then -- a hand on each of your shoulders
+			local body = kid.model:FindFirstChild("UpperTorso")
+			if body then
+				local r = s.world(CFrame.new()).Rotation
+				reachL(body.Position + r * V(3.1, body.Size.Y * 0.62, 0.6), r * V(1, 0.4, -0.4), 1, r * V(-0.2, -0.75, 1))
+				reachR(body.Position + r * V(-2.2, body.Size.Y * 0.62, 0.4), r * V(-1, 0.4, -0.4), 1, r * V(0.2, -0.75, 1))
+			end
+		end
+	end)
+	s.every(function(dt, t)
+		if not kid or not base then return end
+		local q = s.home(brush).Position
+		local go = phase == "brush" and 1 or 0
+		tilt += (go * math.clamp(q.X * 0.02, -0.06, 0.06) - tilt) * math.min(1, dt * 6)
+		duck += ((near and 1 or 0) - duck) * math.min(1, dt * 9) -- (you've seen her too)
+		kid.model.HumanoidRootPart.CFrame = base * CFrame.new(duck * 1.7 + (near and math.sin(t * 40) * 0.03 or 0), math.sin(t * 1.9) * 0.05 - duck * 1.5, 0) * CFrame.Angles(0, 0, tilt - duck * 0.1)
+		if near then for i, f_ in foam do f_.CFrame = s.world(CFrame.new(0, 0, 0)) * CFrame.new(0, -60, 0) end end
+		kid.step(os.clock(), dt, 0)
+	end)
+end
+
+---------------------------------------------------------------- THE STOPPED CLOCK: drag the big hand round to the right time, then flick the pendulum
+function games.clock(s, show)
+	local set, C, P = s.set, V(0, 0.5, 0), V(0, 0.5, -0.62)
+	local hour, minute, bob = s.home(set.HourHand), s.home(set.MinuteHand), s.home(set.Pendulum)
+	local at, last, clicks, swing, beat, side = show.at, 0, 0, 0, 0, 1
+	local going, mad = false, nil
+	local function clockWords(m)
+		m = math.floor(m + 0.5) % 720
+		local h = math.floor(m / 60)
+		return string.format("%d:%02d", h == 0 and 12 or h, m % 60)
+	end
+	local function turned(home, about, deg) return s.world(CFrame.new(about) * CFrame.Angles(0, 0, math.rad(-deg)) * CFrame.new(-about) * home) end
+	s.grab("Hand", {
+		at = V(0, 0.5, 0.5), normal = FACE, glow = set.MinuteHand,
+		enabled = function() return not s.busy end,
+		down = function(_, p) last = angleOf(p, C) end,
+		move = function(_, p)
+			local a = angleOf(p, C)
+			at = (at + math.clamp(wrap(last - a), -60, 60) / 6) % 720
+			last = a
+			s.caption("It says " .. clockWords(at))
+		end,
+		up = function()
+			at = math.floor(at + 0.5) % 720
+			s.sound("clink", 0.3, 0.7)
+			local right = math.abs((at - show.goal + 360) % 720 - 360) <= 1.6
+			s.caption("It says " .. clockWords(at) .. (right and ".  That's it! Now flick the pendulum, underneath." or ".  It ought to say " .. clockWords(show.goal) .. "."))
+		end,
+	})
+	s.grab("Pendulum", {
+		glow = set.Pendulum,
+		enabled = function() return not s.busy end,
+		down = function()
+			s.busy, swing = true, 1
+			s.sound("creak", 0.25, 1.7)
+			if math.abs((at - show.goal + 360) % 720 - 360) > 1.6 then -- it swings a couple of times, and gives up
+				task.wait(1.5)
+				going = false
+				s.say("Tick... and it stops. Eyes down's at " .. clockWords(show.goal) .. ".")
+				s.busy = false
+				return
+			end
+			at, going = show.goal, true
+			s.caption("Tick, tock. It's going!")
+			task.wait(1.7)
+			if show.mad and s.alive then -- this one won't stay put
+				s.caption("...No. It's going BACKWARDS.")
+				mad = at
+				local target, t0 = show.mad - (show.mad > at and 720 or 0) - 720, os.clock()
+				while s.alive and os.clock() - t0 < 2.6 do
+					local k = math.clamp((os.clock() - t0) / 2.6, 0, 1)
+					at = (mad + (target - mad) * k ^ 2) % 720
+					s.shake(0.12 + k * 0.3)
+					task.wait()
+				end
+				if not s.alive then return end
+				at, going, swing = show.mad, false, 0
+				for i = 1, 3 do
+					s.sound("bell", 1, 0.42)
+					s.shake(0.55)
+					s.dim(0.35)
+					s.caption(({ "ONE.", "TWO.", "THREE." })[i])
+					task.wait(0.95)
+				end
+				s.caption("It won't stay on bingo time. It wants to be three in the morning.")
+				task.wait(1.6)
+			end
+			if s.alive then s.send(show.goal) end
+		end,
+	})
+	s.every(function(dt, t)
+		if math.floor(at) ~= clicks then
+			clicks = math.floor(at)
+			s.sound("tap", mad and 0.1 or 0.14, 2 + (clicks % 5 == 0 and 0.5 or 0))
+		end
+		swing = going and math.min(1, swing + dt) or math.max(0, swing - dt * 0.5)
+		beat += dt * math.pi / 0.62
+		local a = math.sin(beat) * 9 * swing
+		if swing > 0.15 and (a > 0) ~= (side > 0) then side = -side s.sound("tap", 0.4 * swing, side > 0 and 0.95 or 0.78) end
+		local right = not s.busy and swing < 0.1 and math.abs((at - show.goal + 360) % 720 - 360) <= 1.6 -- (go on, give it a push)
+		set.Pendulum:PivotTo(turned(bob, P, a + (right and math.max(0, math.sin(t * 5)) * 2.6 or 0)))
+		set.MinuteHand:PivotTo(turned(minute, C, at % 60 * 6))
+		set.HourHand:PivotTo(turned(hour, C, at / 2))
+	end)
+	s.caption("It stopped at " .. clockWords(at) .. ".")
+end
+
+---------------------------------------------------------------- THE WIRELESS: turn the knob through the hiss until you find the dance band
+function games.radio(s, show)
+	local set, C = s.set, V(4.1, -2.5, 0.9)
+	local LONG, ROUND, NEAR = 5.2, 760, 0.062 -- how far the needle runs, how many degrees of knob that takes, and how close counts
+	local rot, last, clicks = show.start * ROUND, 0, 0
+	local needle, knob, push = s.home(set.Needle), s.home(set.Knob), s.home(set.Push)
+	local hiss, band, hers = s.loop("static"), s.loop("band"), s.loop("musicbox")
+	local lamp = set.Glow:FindFirstChildOfClass("Light")
+	local onAir, since, heard, pressed = nil, 0, {}, 0
+	band.PlaybackSpeed, hers.PlaybackSpeed = 1, 0.7
+	local function silence()
+		local was = onAir
+		if was then onAir = nil s.caption("") if was.lines then s.hush() end end
+	end
+	local function tuneIn(o)
+		onAir = o
+		local lines = o.lines
+		if o.kind == "band" then s.caption("A dance band! That's the one. Press the red button.")
+		elseif o.kind == "her" then
+			s.caption("Somebody's breathing. Very close to the microphone.")
+			task.wait(1.9)
+			if onAir == o and s.alive then s.dim(0.25) s.shake(0.3) s.caption("\"There you are, " .. show.name .. ".\"") s.sound("stab", 0.35, 0.6) end
+		else
+			if not heard[o] then s.speak(o.kind == "numbers" and "The numbers" or "The wireless", table.concat(lines, " ")) end
+			for i, w in lines do
+				if onAir ~= o or not s.alive then return end
+				s.caption("\"" .. w .. "\"")
+				if o.kind == "numbers" and i == #lines then s.dim(0.2) s.shake(0.25) end
+				task.wait(1 + #w * 0.055)
+			end
+			if onAir == o and s.alive then s.caption("(That isn't music. Keep turning.)") end
+		end
+		heard[o] = true
+	end
+	s.grab("Knob", {
+		at = V(4.1, -2.5, 1.6), normal = FACE, glow = set.Knob,
+		enabled = function() return not s.busy end,
+		down = function(_, p) last = angleOf(p, C) end,
+		move = function(_, p)
+			if ((p - C) * V(1, 1, 0)).Magnitude < 0.12 then return end
+			local a = angleOf(p, C)
+			rot = math.clamp(rot + math.clamp(wrap(last - a), -70, 70), 0, ROUND)
+			last = a
+		end,
+		up = function() end,
+	})
+	s.grab("Push", {
+		glow = set.Push,
+		enabled = function() return not s.busy end,
+		down = function()
+			pressed = 1
+			s.sound("tap", 0.7, 0.7)
+			local o = onAir
+			if not o then s.say("Nothing there but hiss.") return end
+			if o.kind == "band" then
+				s.busy = true
+				s.caption("Lovely. Somebody in the hall starts to hum along.")
+				task.wait(1.3)
+				if s.alive then s.send("band") end
+			elseif o.kind == "numbers" then
+				s.dim(0.5) s.shake(0.8) s.sound("stab", 0.6)
+				s.caption("\"NUMBER " .. show.number .. ". STAY WHERE YOU ARE.\"")
+			else s.say("Not that one. Dot wants something to dance to.") end
+		end,
+	})
+	s.every(function(dt, t)
+		local f = rot / ROUND
+		local best, d = nil, 1
+		for _, o in show.stations do if math.abs(o.at - f) < d then best, d = o, math.abs(o.at - f) end end
+		local clear = math.clamp(1.35 - d / NEAR, 0, 1)
+		clear = clear * clear * (3 - 2 * clear)
+		hiss.Volume = 0.75 * (1 - clear * 0.94) + math.noise(t * 6, 1) * 0.08 * (1 - clear)
+		band.Volume = best.kind == "band" and clear * 0.75 or 0
+		hers.Volume = best.kind == "her" and clear * 0.8 or 0
+		if s.lights[lamp] then s.lights[lamp] = 0.4 + clear * 1.3 end
+		set.Glass.Color = rgb(150, 108, 58):Lerp(rgb(255, 214, 130), 0.25 + clear * 0.75)
+		if clear > 0.7 then
+			since += dt
+			if since > 0.3 and onAir ~= best and not s.busy then task.spawn(tuneIn, best) end
+		else since = 0 if not s.busy then silence() end end
+		if math.floor(rot / 16) ~= clicks then clicks = math.floor(rot / 16) s.sound("tap", 0.1, 2.4) end
+		pressed = math.max(0, pressed - dt * 3.5)
+		set.Needle:PivotTo(s.world(needle * CFrame.new(f * LONG, 0, 0)))
+		set.Knob:PivotTo(s.world(knob * CFrame.Angles(0, 0, math.rad(-rot))))
+		set.Push:PivotTo(s.world(push * CFrame.new(0, 0, -0.22 * pressed)))
+	end)
+end
+
+---------------------------------------------------------------- THE PROJECTOR: pull the film round the rollers, onto the empty reel, and switch on
+function games.projector(s, show)
+	local set = s.set
+	local MID = V(-0.9, -0.1, 1.2)
+	local START, TAKE = V(-3.75, 3.7, 1.2), V(-7.4, -3.2, 1.2)
+	local rolls, round = {}, {}
+	for i = 1, 7 do
+		local at = s.home(set["Roller" .. i]).Position
+		at = V(at.X, at.Y, 1.2)
+		rolls[i], round[i] = at, at + (at - MID).Unit * 0.5 -- the film goes round the outside
+	end
+	local tab, feed, take, lever = s.home(set.Tab), s.home(set.Feed), s.home(set.Take), s.home(set.Switch)
+	local PLAIN, LIT = set.Roller1.Rim.Color, rgb(255, 214, 90)
+	local done, held, hand, threaded, on = 0, false, START, false, 0
+	local spun, spin = 0, 0
+	local film = {}
+	for i = 1, 9 do film[i] = s.part({ Size = V(0.62, 0.12, 1), Color = rgb(58, 38, 26), Material = Enum.Material.SmoothPlastic, Reflectance = 0.12, Transparency = 1 }) end
+	local rattle
+	local function rest() return done == 0 and START or round[done] + (round[done] - MID).Unit * 0.35 + V(0, -0.5, 0) end
+	local function draw()
+		local points = { START }
+		for i = 1, done do table.insert(points, round[i]) end
+		table.insert(points, threaded and TAKE + V(0.8, 0.9, 0) or hand)
+		for i, p in film do
+			local a, b = points[i], points[i + 1]
+			local d = a and b and (b - a).Magnitude or 0
+			p.Transparency = d > 0.05 and 0 or 1
+			if d > 0.05 then
+				p.Size = V(0.62, 0.12, d + 0.08)
+				p.CFrame = s.world(CFrame.lookAt((a + b) / 2, b, V(0, 0, 1)) * CFrame.Angles(0, 0, math.rad(90)))
+			end
+		end
+	end
+	s.grab("Tab", {
+		at = V(0, 0, 1.2), normal = FACE, glow = set.Tab, follow = set.Tab,
+		enabled = function() return not threaded and not s.busy end,
+		down = function() held = true end,
+		move = function(_, p)
+			if threaded then return end
+			local was = hand
+			hand = V(p.X, p.Y, 1.2)
+			spin = math.min(9, spin + (hand - was).Magnitude * 0.7)
+			local nextAt = rolls[done + 1]
+			if nextAt and (hand - nextAt).Magnitude < 1.15 then
+				done += 1
+				s.sound("dial", 0.5, 1.5) s.sound("clink", 0.35, 1.3)
+				s.puffAt("Dust", nextAt, 4)
+				if done == 3 then s.say("Every picture on the film's the same. A girl, waving.")
+				elseif done == 6 then s.say("In these ones she's closer. She isn't waving any more.")
+				else s.say(done == 7 and "Now onto the empty reel." or "Round number " .. done .. ". Next is " .. (done + 1) .. ".") end
+			elseif not nextAt and (hand - TAKE).Magnitude < 2.2 then
+				threaded, held = true, false
+				s.show(set.Tab, false)
+				s.sound("clink", 0.6, 0.8) s.sound("tap", 0.6, 0.6)
+				s.caption("It's threaded. Flick the red switch.")
+			end
+		end,
+		up = function() held = false end,
+	})
+	s.grab("Switch", {
+		glow = set.Switch,
+		enabled = function() return not s.busy end,
+		down = function()
+			s.sound("tap", 0.9, 0.7)
+			if not threaded then s.bump(set.Switch, CFrame.Angles(math.rad(-30), 0, 0)) s.say("The film isn't on yet. Pull the end of it round the rollers, 1 to 7.") return end
+			s.busy, on = true, 1
+			s.ease(set.Switch, lever * CFrame.new(0, 0.5, 0) * CFrame.Angles(math.rad(-70), 0, 0), 14)
+			s.sound("zap", 0.3, 0.7)
+			rattle = s.loop("tap")
+			rattle.LoopRegion, rattle.PlaybackSpeed, rattle.Volume = NumberRange.new(0, 0.09), 1.2, 0.35
+			s.caption("Clatter, clatter, clatter...")
+			local lens, beam = set.Lens, set.Beam
+			lens.Material, lens.Color = Enum.Material.Neon, rgb(255, 240, 200)
+			for i = 1, 26 do
+				if not s.alive then return end
+				beam.Transparency = 0.8 + math.random() * 0.12
+				task.wait(0.06)
+			end
+			s.send("lit")
+		end,
+	})
+	s.every(function(dt, t)
+		if not held and not threaded then hand = hand:Lerp(rest(), math.min(1, dt * 9)) end
+		local wobble = held and V(0, 0, 0) or V(0, math.sin(t * 3) * 0.05, 0)
+		if not threaded then set.Tab:PivotTo(s.world(CFrame.new(hand + wobble))) end
+		draw()
+		spin = on > 0 and math.min(7, spin + dt * 6) or math.max(0, spin - dt * 9)
+		spun += spin * dt
+		set.Feed:PivotTo(s.world(feed * CFrame.Angles(0, 0, -spun)))
+		set.Take:PivotTo(s.world(take * CFrame.Angles(0, 0, -(on > 0 and spun or 0))))
+		for i = 1, 7 do
+			local rim = set["Roller" .. i].Rim
+			local pulse = i == done + 1 and 0.55 + math.sin(t * 6) * 0.45 or 0
+			rim.Color = i <= done and rgb(120, 200, 120):Lerp(PLAIN, 0.35) or PLAIN:Lerp(LIT, pulse)
+			rim.Material = i == done + 1 and pulse > 0.6 and Enum.Material.Neon or Enum.Material.Metal
+		end
+	end)
+	s.caption("Pull the end of the film round roller 1.")
+end
+
+---------------------------------------------------------------- THE DOLLS' HOUSE: every doll is where somebody really is
+function games.dollhouse(s, show)
+	local set, map = s.set, workspace:WaitForChild("GrandmaGame")
+	local Players = game:GetService("Players")
+	local SCALE, MID = 1 / 17, V(0, 0, 47)
+	local floors = { Up = set.FloorUp, Down = set.FloorDown, Cellar = set.FloorCellar }
+	local homes, tabs, showing, nerve, stared = {}, {}, nil, 0, false
+	for n, f in floors do homes[n] = s.home(f) end
+	for n in floors do tabs[n] = set["Tab" .. n].Paint end
+	local function floorOf(p) return p.Y > 12 and "Up" or p.Y > -10 and "Down" or p.Y > -34 and "Cellar" or "Deep" end
+	local function onBoard(p) return V(-(p.X - MID.X) * SCALE, 0.12, -(p.Z - MID.Z) * SCALE) end
+	local function turnTo(n)
+		if showing == n then return end
+		showing = n
+		s.sound("creak", 0.3, 1.6)
+		for k, f in floors do s.easing[f] = nil f:PivotTo(s.world(homes[k] * CFrame.new(0, k == n and 0.7 or -60, 0))) end
+		s.ease(floors[n], homes[n], 10)
+	end
+	local dolls, hop = {}, {}
+	local function doll(o, key, at, dt, t, face)
+		local d = dolls[key]
+		local here = at ~= nil and floorOf(at) == showing
+		if not d then d = { at = V(0, 0, 0), yaw = 0, on = nil } dolls[key] = d end
+		if here ~= d.on then d.on = here s.show(o, here) if here then d.at = onBoard(at) end end
+		if not here then return end
+		local goal = onBoard(at)
+		local step = (goal - d.at) * math.min(1, dt * 7)
+		d.at += step
+		local speed = step.Magnitude / math.max(dt, 1e-3)
+		if speed > 0.05 and not face then d.yaw += wrap(math.deg(math.atan2(step.X, step.Z)) - d.yaw) * math.min(1, dt * 8) end
+		if face then d.yaw += wrap(-d.yaw) * math.min(1, dt * 2.5) end
+		local walk = math.clamp(speed * 1.6, 0, 1)
+		o:PivotTo(s.world(CFrame.new(d.at + V(0, math.abs(math.sin(t * 9)) * 0.12 * walk, 0)) * CFrame.Angles(face and math.rad(-38 * face) or 0, math.rad(d.yaw), math.sin(t * 9) * 0.16 * walk)))
+	end
+	for n in floors do s.grab(n, { glow = set["Tab" .. n], down = function() turnTo(n) end }) end
+	local kids = {}
+	local slots = Players:GetPlayers()
+	table.sort(slots, function(a, b) return a.UserId < b.UserId end)
+	for i = 1, 4 do
+		local o, player = set["DollKid" .. i], slots[i]
+		s.show(o, false)
+		if player then
+			kids[i] = player
+			for _, p in o:GetChildren() do if p:IsA("BasePart") and p.Material == Enum.Material.Fabric and p.Size.Y > 0.38 then p.Color = player:GetAttribute("TeamColour") or p.Color end end
+		end
+	end
+	local own = map:GetAttribute("DollKid" .. Players.LocalPlayer.UserId)
+	turnTo(own and floors[floorOf(own)] and floorOf(own) or "Up")
+	s.every(function(dt, t)
+		local gran = map:GetAttribute("DollGran")
+		if show.night then
+			nerve = math.min(1, nerve + dt / show.nerve)
+			s.clock(1 - nerve)
+			if nerve >= 1 and not stared then -- she's looked up
+				stared = true
+				s.sound("stab", 0.8) s.shake(0.7) s.dim(0.3)
+				s.caption("She's looking at YOU.")
+				s.send({ live = "seen" })
+			end
+		end
+		doll(set.DollGran, "gran", gran, dt, t, nerve > 0.55 and math.clamp((nerve - 0.55) / 0.4, 0, 1) or nil)
+		for i, player in kids do doll(set["DollKid" .. i], i, player.Parent and map:GetAttribute("DollKid" .. player.UserId) or nil, dt, t) end
+		for n, paint in tabs do
+			local hers = gran and floorOf(gran) == n
+			paint.Color = hers and rgb(214, 96, 84):Lerp(rgb(240, 214, 190), 0.5 + math.sin(t * 5) * 0.4) or rgb(228, 218, 190)
+		end
+		if not stared and t > 0.8 then
+			local f = gran and floorOf(gran)
+			s.caption(not gran and "Her doll isn't in here." or f == "Deep" and "Her doll's gone. She's somewhere there isn't a floor for." or f == showing and "" or "She's " .. (f == "Up" and "upstairs" or f == "Down" and "downstairs" or "in the cellar") .. ".")
+		end
+	end)
 end
 
 return games

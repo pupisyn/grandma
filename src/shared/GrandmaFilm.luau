@@ -34,7 +34,88 @@ function F.bender(model)
 		last[name] = { from = from, out = j.Transform }
 	end
 end
+-- an arm that reaches for something: local reach = F.arm(model, "Left"), and then in PreSimulation: reach(where the wrist goes, which way the elbow sticks out, how much 0 to 1, which way the fingers point)
+local UP = Vector3.yAxis
+local function turn(axis, ref, toAxis, toRef) -- the rotation that takes one direction (and roughly another) to two others
+	local function basis(a, r)
+		a = a.Unit
+		local x = a:Cross(r)
+		if x.Magnitude < 1e-3 then x = a:Cross(math.abs(a.Y) < 0.9 and UP or Vector3.xAxis) end
+		x = x.Unit
+		return CFrame.fromMatrix(Vector3.zero, x, a, x:Cross(a))
+	end
+	return basis(toAxis, toRef) * basis(axis, ref):Inverse()
+end
+local function jointOf(model, name)
+	for _, d in model:GetDescendants() do
+		if d.Name == name then
+			if d:IsA("Motor6D") then return { j = d, a0 = d.C0, a1 = d.C1, on = d.Part0 } end
+			if d:IsA("AnimationConstraint") and d.Attachment0 and d.Attachment1 then -- (hers are tucked away inside bones: go by the parts they're in)
+				local p0, p1 = d.Attachment0:FindFirstAncestorWhichIsA("BasePart"), d.Attachment1:FindFirstAncestorWhichIsA("BasePart")
+				if p0 and p1 then return { j = d, a0 = p0.CFrame:ToObjectSpace(d.Attachment0.WorldCFrame), a1 = p1.CFrame:ToObjectSpace(d.Attachment1.WorldCFrame), on = p0 } end
+			end
+		end
+	end
+	return nil
+end
+function F.arm(model, side)
+	local up, mid, tip = jointOf(model, side .. "Shoulder"), jointOf(model, side .. "Elbow"), jointOf(model, side .. "Wrist")
+	if not (up and mid and tip) then return function() end end
+	local body = up.on
+	local b1, b2 = mid.a0.Position - up.a1.Position, tip.a0.Position - mid.a1.Position
+	local l1, l2 = b1.Magnitude, b2.Magnitude
+	return function(target, pole, k, fingers)
+		k = k or 1
+		if k <= 0 or not body.Parent then return end
+		local socket = body.CFrame * up.a0
+		local a = socket.Position
+		local d = target - a
+		local len = math.clamp(d.Magnitude, math.abs(l1 - l2) + 0.05, (l1 + l2) * 0.997)
+		local dir = d.Magnitude > 0.01 and d.Unit or -UP
+		local out = pole - dir * pole:Dot(dir)
+		out = out.Magnitude > 0.01 and out.Unit or dir:Cross(Vector3.xAxis).Unit
+		local c = math.clamp((l1 * l1 + len * len - l2 * l2) / (2 * l1 * len), -1, 1)
+		local elbow = a + (dir * c + out * math.sqrt(1 - c * c)) * l1
+		local r1 = turn(b1, Vector3.zAxis, elbow - a, out)
+		up.j.Transform = up.j.Transform:Lerp(socket.Rotation:Inverse() * r1 * up.a1.Rotation, k)
+		local one = CFrame.new(a) * r1 * CFrame.new(-up.a1.Position)
+		local r2 = turn(b2, Vector3.zAxis, a + dir * len - elbow, out)
+		mid.j.Transform = mid.j.Transform:Lerp((one * mid.a0).Rotation:Inverse() * r2 * mid.a1.Rotation, k)
+		if fingers then
+			local two = CFrame.new((one * mid.a0).Position) * r2 * CFrame.new(-mid.a1.Position)
+			local r3 = turn(-UP, Vector3.zAxis, fingers, out)
+			tip.j.Transform = tip.j.Transform:Lerp((two * tip.a0).Rotation:Inverse() * r3 * tip.a1.Rotation, k)
+		end
+	end
+end
 function F.show(model, on) if model then for _, d in model:GetDescendants() do if d:IsA("BasePart") then d.LocalTransparencyModifier = on and 0 or 1 end end end end
+
+-- a stand-in for one of you, in whatever you're wearing: { model, step(t, dt, speed) }. Call step every frame
+-- (want = { skin, tone, hair, hairColour, Head = a hat, Back = false } if it should be somebody else, or you in different clothes)
+function F.kid(player, parent, want)
+	local W, Look = require(RS:WaitForChild("GrandmaWearables")), require(RS:WaitForChild("GrandmaLook"))
+	local like = player and Look.of(player) or {}
+	for key, v in want or {} do like[key] = v end
+	local ok, c, look = pcall(Look.kid, like)
+	if not ok or not c then return nil end
+	c.Name = "Kid"
+	c.Parent = parent
+	local head, torso, rigs = c:FindFirstChild("Head"), c:FindFirstChild("UpperTorso"), {}
+	for _, slot in { "Head", "Back" } do
+		local id = player and player:GetAttribute(slot)
+		if want and want[slot] ~= nil then id = want[slot] end
+		local good, rig = pcall(W.build, id or "")
+		if good and rig then rig.model.Parent = parent table.insert(rigs, rig) end
+	end
+	local k = { model = c }
+	function k.step(t, dt, speed)
+		if not head or not torso or not head.Parent then return end
+		for _, rig in rigs do pcall(W.pose, rig, { Head = head.CFrame, Torso = torso.CFrame, Floor = torso.Position.Y - 1.4, kT = 0.78 }, head.Size.Y / 1.2, t, { speed = speed or 0, dt = dt }) end
+		if look and look.busy then pcall(look.step, t, { speed = speed or 0, dt = dt }) end
+	end
+	c.Destroying:Connect(function() for _, rig in rigs do rig.model:Destroy() end end)
+	return k
+end
 
 ---------------------------------------------------------------- THE BUS: it stands still and the road slides past
 local SEATS = { V(2.25, 3.65, -8.2), V(-2.25, 3.65, -8.2), V(3.65, 3.65, -4.7), V(-3.65, 3.65, -4.7) }
@@ -45,29 +126,20 @@ function F.bus(list)
 	set.Parent = workspace
 	if f.driver then F.sit(f.driver, BASE + V(2.2, 3.8, -13), V(0, 0, -1)) end
 	if f.back then F.sit(f.back, BASE + V(-2.95, 3.65, 12.8), V(0, 0, -1)) end
-	local wears, W = {}, nil
-	pcall(function() W = require(RS:WaitForChild("GrandmaWearables", 3)) end)
-	for i, player in list or {} do -- your own faces on the seats
-		local char = typeof(player) == "Instance" and player:IsA("Player") and player.Character
-		if char and SEATS[i] then
-			local was = char.Archivable
-			char.Archivable = true
-			local ok, c = pcall(char.Clone, char)
-			char.Archivable = was
+	local wears, looks, W, Look = {}, {}, nil, nil
+	pcall(function() W, Look = require(RS:WaitForChild("GrandmaWearables", 3)), require(RS:WaitForChild("GrandmaLook", 3)) end)
+	for i, player in list or {} do -- you and your friends on the seats, in whatever you're wearing
+		if typeof(player) == "Instance" and player:IsA("Player") and SEATS[i] and Look then
+			local ok, c, look = pcall(Look.kid, Look.of(player))
 			if ok and c then
-				for _, d in c:GetDescendants() do
-					if d:IsA("BaseScript") or d:IsA("ProximityPrompt") or d:IsA("Highlight") or d.Name == "Hold" then d:Destroy()
-					elseif d:IsA("BasePart") then d.CanCollide, d.CanQuery, d.CanTouch, d.LocalTransparencyModifier = false, false, false, 0
-						if d.Name ~= "HumanoidRootPart" then d.Anchored = false end end
-				end
-				for _, d in c:GetChildren() do if d:IsA("Model") then d:Destroy() end end -- (whatever they were carrying)
 				c.Name = "Kid" .. i
 				c.Parent = set
 				F.sit(c, BASE + SEATS[i], V(0, 0, -1))
 				f.kids[i] = c
-				local hat = player:GetAttribute("Hat")
-				if W and hat and W.has and W.has(hat) then
-					local good, rig = pcall(W.build, hat)
+				if look and look.busy then table.insert(looks, look) end
+				for _, slot in { "Head", "Back" } do
+					local id = player:GetAttribute(slot)
+					local good, rig = pcall(W.build, id or "")
 					if good and rig then rig.model.Parent = set table.insert(wears, { rig = rig, kid = c }) end
 				end
 			end
@@ -101,8 +173,9 @@ function F.bus(list)
 		workspace:BulkMoveTo(signParts, s, Enum.BulkMoveMode.FireCFrameChanged)
 		for _, w in wears do
 			local head, torso = w.kid:FindFirstChild("Head"), w.kid:FindFirstChild("UpperTorso")
-			if head and torso then pcall(W.pose, w.rig, { Head = head.CFrame, Torso = torso.CFrame, Floor = torso.Position.Y - 1.4 }, math.clamp(head.Size.Y / 1.2, 0.4, 1.4), os.clock(), { speed = 0, dt = 1 / 60 }) end
+			if head and torso then pcall(W.pose, w.rig, { Head = head.CFrame, Torso = torso.CFrame, Floor = torso.Position.Y - 1.4, kT = 0.78 }, head.Size.Y / 1.2, os.clock(), { speed = 0, dt = 1 / 60 }) end
 		end
+		for _, l in looks do pcall(l.step, os.clock(), { speed = 0, dt = 1 / 60 }) end
 	end
 	local cabin = {}
 	for _, d in set.Bus:GetDescendants() do if d.Name == "CabinLight" then table.insert(cabin, d) end end

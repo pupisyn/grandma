@@ -8,6 +8,8 @@
 --   GrandmaBrain   how Grandma and the Regulars think
 --   GrandmaStory   the four acts and the endings      GrandmaBus   the bus, and the film on the way in
 --   GrandmaData    saving        GrandmaLobbyPeople   who's standing about in the village
+--   GrandmaShop    today's shelf, the cases, and what everybody's wearing
+--   GrandmaDev     Studio only: try a scare, or skip a job, without playing the whole game
 -- Easy numbers are in ReplicatedStorage.GrandmaConfig. Rooms and areas are in ReplicatedStorage.GrandmaPlace.
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -49,7 +51,7 @@ function Kit.newRemote(class, name)
 end
 local remote = Kit.newRemote("RemoteEvent", "GrandmaEvent") -- server tells players things
 local action = Kit.newRemote("RemoteEvent", "GrandmaAction") -- menu buttons: buy, wear, settings, revive, bingo
-local lookRemote = Kit.newRemote("UnreliableRemoteEvent", "GrandmaLook") -- where each player is looking
+local lookRemote = Kit.newRemote("UnreliableRemoteEvent", "GrandmaGaze") -- where each player is looking
 Kit.remote, Kit.action = remote, action
 local Data = require(script.Parent:WaitForChild("GrandmaData"))
 Kit.Data = Data
@@ -95,8 +97,28 @@ local function moveTo(player, pos, lookAt)
 	remote:FireClient(player, "face", flat)
 end
 Kit.moveTo = moveTo
+-- get the map round a place ready before a scene films there (a small phone throws away the rooms it's not near)
+function Kit.ready(m, pos, secs)
+	local left, till = 0, os.clock() + secs
+	for player in m.players do
+		left += 1
+		task.spawn(function() pcall(player.RequestStreamAroundAsync, player, pos, secs) left -= 1 end)
+	end
+	while left > 0 and os.clock() < till do task.wait() end
+end
+-- and keep it there. Gives back what to call when the scene's over
+function Kit.keepLoaded(m, pos)
+	local part, who = Instance.new("Part"), {}
+	part.Name, part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch, part.Transparency, part.Size, part.Position = "Focus", true, false, false, false, 1, Vector3.one, pos
+	part.Parent = m.junk
+	for player in m.players do if pcall(player.AddReplicationFocus, player, part) then table.insert(who, player) end end
+	return function()
+		for _, player in who do if player.Parent then pcall(player.RemoveReplicationFocus, player, part) end end
+		part:Destroy()
+	end
+end
 
-local PLAYER_ATTRIBUTES = { "InMatch", "Hiding", "Captured", "Weak", "Number", "Role", "GrabbedUntil", "SnaredUntil", "StaggeredUntil", "Seated", "Holding", "Carrying" }
+local PLAYER_ATTRIBUTES = { "Emote", "Soft", "Hearts", "Lungs", "Legs", "Debuffs", "Sticky", "InMatch", "Hiding", "Captured", "Weak", "Number", "Role", "GrabbedUntil", "SnaredUntil", "StaggeredUntil", "Seated", "Holding", "Carrying" }
 local function toLobby(player)
 	for _, a in PLAYER_ATTRIBUTES do player:SetAttribute(a, nil) end
 	player.CameraMode = Enum.CameraMode.Classic
@@ -114,47 +136,72 @@ function Kit.sound3D(parent, id, volume, far)
 	player.Volume = volume
 	local emitter = Instance.new("AudioEmitter")
 	emitter:SetDistanceAttenuation({ [0] = 1, [8] = 1, [far * 0.5] = 0.35, [far] = 0 })
+	local from, gain = player, Config.Boost[id] or 1 -- (quiet recordings are turned up)
+	while gain > 1.01 do
+		local louder, w = Instance.new("AudioFader"), Instance.new("Wire")
+		louder.Volume = math.min(3, gain)
+		w.SourceInstance, w.TargetInstance = from, louder
+		louder.Parent, w.Parent = player, player
+		from = louder
+		gain /= 3
+	end
 	local wire = Instance.new("Wire")
-	wire.SourceInstance, wire.TargetInstance = player, emitter
+	wire.SourceInstance, wire.TargetInstance = from, emitter
 	emitter.Parent, wire.Parent, player.Parent = parent, player, parent
 	return player
 end
-function Kit.playAt(m, pos, id, volume, far)
+function Kit.playAt(m, pos, id, volume, far, region) -- region = { from, to } to only play a bit of it
 	local p = Instance.new("Part")
 	p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Transparency = true, false, false, false, 1
 	p.Size, p.Position = Vector3.one, pos
 	p.Parent = m and m.junk or workspace
-	Kit.sound3D(p, id, volume, far):Play()
+	local sound = Kit.sound3D(p, id, volume, far)
+	if region then sound.PlaybackRegion, sound.TimePosition = NumberRange.new(region[1], region[2]), region[1] end
+	sound:Play()
 	task.delay(8, function() p:Destroy() end)
 end
 
 ---------------------------------------------------------------- TALKING TO PLAYERS
-function Kit.tell(m, ...) for player in m.audience do remote:FireClient(player, ...) end end
+function Kit.tell(m, ...)
+	local kind, _, _, secs = ...
+	if kind == "say" then m.quietAt = os.clock() + (tonumber(secs) or 4) + 1.5 end -- (so she doesn't talk over the story)
+	for player in m.audience do remote:FireClient(player, ...) end
+end
 function Kit.say(m, who, text, secs)
 	if m.over then return end
 	Kit.tell(m, "say", who, text, secs or 4)
 	task.wait(secs or 4)
 end
 -- someone can still play on (or is deciding whether to buy a revive)
-function Kit.anyoneLeft(m) return next(m.players) ~= nil or os.clock() < m.hopeUntil end
+function Kit.anyoneLeft(m) return not m.quit and (next(m.players) ~= nil or os.clock() < m.hopeUntil) end
 local tell, anyoneLeft = Kit.tell, Kit.anyoneLeft
 
 ---------------------------------------------------------------- LIGHTS
 -- every lamp is a Model in <area>.Lamps with parts called Bulb. Lamps with the attribute Steady (candles, fires) don't need the power
-local function switch(lamp, on)
+-- In the small hours only a few of them still work, and not very well: { one lamp in this many, how bright }
+local TIRED = { house = { 4, 0.26 }, attic = { 3, 0.26 }, cellar = { 2, 0.4 } }
+local function switch(lamp, on, dim)
 	if lamp:GetAttribute("Steady") then return end
 	for _, d in lamp:GetDescendants() do
-		if d:IsA("Light") or d:IsA("Beam") then d.Enabled = on
+		if d:IsA("Light") then
+			local full = d:GetAttribute("Full") or d.Brightness
+			if dim or d:GetAttribute("Full") then d:SetAttribute("Full", full) d.Brightness = full * (dim or 1) end
+			d.Enabled = on
+		elseif d:IsA("Beam") then d.Enabled = on and not dim
 		elseif d:IsA("BasePart") and d.Name == "Bulb" then d.Material = on and Enum.Material.Neon or Enum.Material.Glass end
 	end
 end
 function Kit.setLights(area, on)
-	for _, lamp in AREAS[area].Lamps:GetChildren() do switch(lamp, on) end
+	local tired = map:GetAttribute("Night") and TIRED[area]
+	for i, lamp in AREAS[area].Lamps:GetChildren() do switch(lamp, on and (not tired or i % tired[1] == 1), tired and tired[2]) end
 	map:SetAttribute("Dark_" .. area, not on)
 end
 function Kit.setRoomLights(room, on) -- just one room, like "KI"
 	local r = Place.ROOMS[room]
-	for _, lamp in AREAS[r.area].Lamps:GetChildren() do if lamp:GetAttribute("Room") == room then switch(lamp, on) end end
+	local tired, n = map:GetAttribute("Night") and TIRED[r.area], 0
+	for _, lamp in AREAS[r.area].Lamps:GetChildren() do
+		if lamp:GetAttribute("Room") == room then n += 1 switch(lamp, on and (not tired or n == 1), tired and tired[2]) end
+	end
 end
 function Kit.flicker(area)
 	for _ = 1, 2 do
@@ -164,14 +211,23 @@ function Kit.flicker(area)
 		task.wait(0.5)
 	end
 end
-function Kit.lightning() map:SetAttribute("Lightning", (map:GetAttribute("Lightning") or 0) + 1) end
+function Kit.lightning(kind) -- "near", "mid", "far", or nil for whatever comes
+	map:SetAttribute("LightningKind", kind)
+	map:SetAttribute("Lightning", (map:GetAttribute("Lightning") or 0) + 1)
+end
 -- planks nailed over a doorway: BlockA, BlockB, BlockC, FrontLock
 function Kit.setBoards(name, up)
 	for _, p in AREAS.house[name]:GetChildren() do p.Transparency, p.CanCollide, p.CanQuery = up and 0 or 1, up, up end
 end
 
+-- the time in the story: minutes after midnight, and it won't go past `till` until something happens. (Client.GrandmaClocks turns the hands)
+function Kit.time(now, till, slow)
+	map:SetAttribute("Clock", string.format("%.2f,%.2f,%.3f,%.2f", now, till or now + 30, slow or 9, workspace:GetServerTimeNow())) -- slow = real seconds to a minute
+end
+Kit.time(18 * 60 + 12, 18 * 60 + 30, 20)
+
 ---------------------------------------------------------------- THE OTHER SCRIPTS
-for _, name in { "GrandmaPeople", "GrandmaBody", "GrandmaItems", "GrandmaBench", "GrandmaTeam", "GrandmaBrain", "GrandmaScares", "GrandmaBus" } do require(script.Parent:WaitForChild(name))(Kit) end
+for _, name in { "GrandmaPeople", "GrandmaBody", "GrandmaItems", "GrandmaBench", "GrandmaTeam", "GrandmaCinema", "GrandmaBrain", "GrandmaTraps", "GrandmaScares", "GrandmaExplore", "GrandmaBus", "GrandmaShop", "GrandmaDev" } do require(script.Parent:WaitForChild(name))(Kit) end
 local Story = require(script.Parent:WaitForChild("GrandmaStory"))(Kit)
 
 ---------------------------------------------------------------- CAUGHT, FREED, GONE FOR GOOD
@@ -197,22 +253,7 @@ local function dieForGood(m, player, info)
 	end)
 end
 
--- came back once already? you look a bit see-through
-local function ghostly(char, on)
-	if not char then return end
-	for _, d in char:GetDescendants() do
-		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" and d.Name ~= "GrandmaHat" then
-			local was = d:GetAttribute("Was")
-			if on and not was and d.Transparency < 0.5 then
-				d:SetAttribute("Was", d.Transparency)
-				d.Transparency = 0.5
-			elseif not on and was then
-				d.Transparency = was
-				d:SetAttribute("Was", nil)
-			end
-		end
-	end
-end
+-- (came back once already? each screen draws you a bit see-through: attribute Weak, Client.GrandmaWear)
 local function revive(m, player)
 	local info = m.dead[player]
 	if not info or m.noRevives or info.revives >= Config.RevivesPerRun or not Data.spend(player, Config.ReviveCost) then return end
@@ -225,7 +266,6 @@ local function revive(m, player)
 	player:SetAttribute("Weak", true)
 	player.CameraMode = Enum.CameraMode.LockFirstPerson
 	player.ReplicationFocus = nil
-	ghostly(player.Character, true)
 	remote:FireClient(player, "revived")
 	local back = m.spots[m.reviveAt or "PlayerStart"] moveTo(player, back.Position, back.Position + back.CFrame.LookVector * 10)
 	tell(m, "say", "", player.DisplayName .. " is back... sort of.", 4)
@@ -237,19 +277,33 @@ local function removePlayer(m, player)
 	m.players[player], m.captured[player], m.dead[player], m.audience[player] = nil, nil, nil, nil
 end
 
+-- she had you, and you got away: a brave heart (an upgrade), or she's left holding your cardigan
+local function wriggle(m, player, info, how)
+	info.safeUntil = os.clock() + 5.5
+	Kit.leaveCupboard(player, info)
+	Kit.closeTask(player)
+	Kit.stun(m, 2.1)
+	remote:FireClient(player, "wriggle", how, info.hearts or 0)
+	player:SetAttribute("Hearts", info.hearts or 0)
+	tell(m, "toast", player.DisplayName .. " got away!", how == "cardigan" and "She's only got the cardigan." or "Wriggled right out of her hands.")
+	if m.called == player then m.calledUntil = os.clock() + 2 end
+end
 -- Grandma's got you. The Brain calls this once she has hold of somebody
 function Kit.caught(m, player)
 	local info = m.players[player]
 	if not info then return end
 	if RunService:IsStudio() and workspace:GetAttribute("GrandmaPractice") then -- Studio only: she can't take you
-		info.safeUntil = os.clock() + 8
+		info.safeUntil = os.clock() + (workspace:GetAttribute("GrandmaPractice") == "short" and 3 or 8)
 		m.junk:SetAttribute("PracticeCatches", (m.junk:GetAttribute("PracticeCatches") or 0) + 1)
 		return
 	end
+	if Kit.useUp(player, "cardigan") then wriggle(m, player, info, "cardigan") return end
+	if (info.hearts or 0) > 0 then info.hearts -= 1 wriggle(m, player, info, "heart") return end
 	Kit.leaveCupboard(player, info)
 	Kit.closeTask(player)
 	Kit.dropAll(player)
 	m.pauseUntil = os.clock() + 4.5
+	m.taken = (m.taken or 0) + 1
 	if Kit.grabScene then task.spawn(Kit.grabScene, m, player) end -- her side of it: the lunge, the roar, the jump scare
 	m.players[player] = nil
 	m.captured[player] = info
@@ -272,6 +326,8 @@ end
 
 ---------------------------------------------------------------- ONE WHOLE GAME
 local function resetWorld()
+	map:SetAttribute("Night", nil) -- (first: the lamps are only half alive at night)
+	Kit.time(18 * 60 + 12, 18 * 60 + 30, 20)
 	for area in AREAS do Kit.setLights(area, true) end
 	for _, name in { "BlockA", "BlockB", "BlockC", "FrontLock" } do Kit.setBoards(name, false) end
 	for _, a in { "Storm", "Collapse" } do map:SetAttribute(a, nil) end
@@ -303,12 +359,41 @@ local function runMatch(list, modeName)
 		local goals = {}
 		for _, g in Config.Goals do if not g.team or #list > 1 then table.insert(goals, g) end end
 		local role, goal = Config.Roles[rng:NextInteger(1, #Config.Roles)], goals[rng:NextInteger(1, #goals)]
+		local cursed = m.rules.debuffs and Kit.pickFrom(Config.Debuffs, m.rules.debuffs)
+		if cursed then -- (TORMENT) three things wrong with you instead of one thing right
+			local words = {}
+			for n, d in cursed do words[n] = d.text end
+			role = { key = "Tormented", text = "Tormented: " .. table.concat(words, " ") }
+		end
 		m.players[player] = { safeUntil = 0, revives = 0, mistakes = 0, tasks = 0, rescues = 0, found = 0, pages = 0, number = numbers[i], role = role.key, goal = goal }
 		m.audience[player] = m.players[player]
 		player.CameraMode = Enum.CameraMode.LockFirstPerson
 		player:SetAttribute("InMatch", true)
 		player:SetAttribute("Number", numbers[i])
 		player:SetAttribute("Role", role.key)
+		-- what they've bought for themselves (Config.Upgrades), what's wrong with them (Config.Debuffs) and what's in their bag
+		local info, profile = m.players[player], Data.get(player)
+		local up = profile and profile.upgrades or {}
+		local function level(key) return up[key] or 0 end
+		info.soft, info.breath, info.longLife = 1 - 0.07 * level("soles"), 1 + 0.12 * level("breath"), 1 + 0.15 * level("battery")
+		info.nimble, info.piggy, info.hearts = 1 - 0.15 * level("fingers"), 1 + 0.05 * level("piggy"), cursed and 0 or level("heart")
+		player:SetAttribute("Lungs", level("lungs"))
+		player:SetAttribute("Legs", level("legs"))
+		player:SetAttribute("Hearts", info.hearts)
+		info.debuffs = {}
+		if cursed then
+			local keys = {}
+			for n, d in cursed do keys[n], info.debuffs[d.key] = d.key, true end
+			player:SetAttribute("Debuffs", table.concat(keys, ","))
+			if info.debuffs.HeavyFeet then info.soft *= 1.5 end
+			if info.debuffs.WeakHeart then info.breath *= 0.55 end
+		end
+		player:SetAttribute("Soft", info.soft)
+		if profile and profile.bag and #profile.bag > 0 then
+			Kit.packed(m, player, info, profile.bag)
+			profile.bag = {}
+			Data.push(player)
+		end
 		Data.stat(player, "runs", 1)
 		remote:FireClient(player, "start", modeName, numbers[i], role.text, goal.text)
 	end
@@ -324,29 +409,61 @@ local function runMatch(list, modeName)
 	task.spawn(function() -- tied up friends run out of time; people who are out watch the rest
 		while m.running do
 			task.wait(0.5)
+			for player, info in m.players do -- butterfingers
+				if info.debuffs and info.debuffs.Butterfingers and os.clock() > (info.fumbleAt or os.clock() + 1) then
+					info.fumbleAt = nil
+					if not info.cupboard and Kit.dropOne(player) then remote:FireClient(player, "say", "", "Whoops. Butterfingers.", 2) end
+				end
+				info.fumbleAt = info.fumbleAt or os.clock() + rng:NextNumber(20, 42)
+			end
 			for player, info in table.clone(m.captured) do
 				if info.diesAt and os.clock() > info.diesAt then dieForGood(m, player, info) end
 			end
+			for player, info in m.players do -- fell out of the world? (a very slow computer can.) Back to the last floor you stood on
+				local root = rootOf(player)
+				if root and not root.Anchored then
+					if root.Position.Y < Place.ORIGIN.Y - 75 then
+						root.Anchored = true
+						task.spawn(moveTo, player, info.safe or m.spots[m.reviveAt or "PlayerStart"].Position)
+					else
+						local floor = workspace:Raycast(root.Position, Vector3.new(0, -4, 0), Place.shell())
+						if floor then info.safe = floor.Position end
+					end
+				elseif not root and player.Character and player.Character.Parent and not player.Character:FindFirstChild("HumanoidRootPart") and os.clock() > (info.nextBody or 0) then
+					info.nextBody = os.clock() + 10
+					task.spawn(pcall, function() player:LoadCharacterAsync() end)
+				end
+			end
+			-- (whoever you're watching, that's where the world has to be loaded)
 			local someone = next(m.players)
-			for player in m.dead do if player.Parent then player.ReplicationFocus = someone and rootOf(someone) end end
+			for player, info in m.dead do
+				if player.Parent then
+					local w = info.watching and m.players[info.watching] and info.watching or someone
+					player.ReplicationFocus = w and rootOf(w) or nil
+				end
+			end
+			for player, info in m.captured do if player.Parent then player.ReplicationFocus = info.watching and m.players[info.watching] and rootOf(info.watching) or nil end end
+			for player, info in m.players do if info.watching then info.watching = nil player.ReplicationFocus = nil end end
 		end
 	end)
 	local ok, err = pcall(Story.run, m)
 	if not ok then warn("Grandma story error:", err) end
 	m.ending = m.ending or "caught"
 	m.mode, m.regularsHunt, m.over = "idle", false, true
-	Story.finish(m, math.floor(os.clock() - m.started))
+	local took = math.floor(os.clock() - m.started)
+	local shown, why = pcall(Story.film, m) -- (most endings have a film of their own)
+	if not shown then warn("Grandma ending film:", why) end
+	Story.finish(m, took)
 	task.wait(15) -- (the ending film)
 	m.running = false
 	for _, prompt in m.prompts do prompt:Destroy() end
+	for player in m.audience do Data.score(player) end -- (the boards in the village)
 	for player in m.audience do
 		if m.players[player] then Kit.leaveCupboard(player, m.players[player]) end
 		Kit.closeTask(player)
 		if player.Parent then
 			player.ReplicationFocus = nil
-			ghostly(player.Character, false)
 			task.spawn(toLobby, player)
-			task.spawn(Data.score, player)
 		end
 	end
 	fire("finish", m)
@@ -360,19 +477,13 @@ action.OnServerEvent:Connect(function(player, kind, a, b)
 	local profile, m = Data.get(player), Kit.match
 	if not profile then return end
 	if kind == "ready" then Data.push(player) return end
-	if kind == "buy" and type(a) == "string" then
-		local item = Config.item(a)
-		if item and item.price and not Data.owns(player, item) and Data.spend(player, item.price) then profile.owned[item.id] = true Data.push(player) end
-	elseif kind == "wear" and type(a) == "string" then
-		local item = Config.item(a)
-		if item and Data.owns(player, item) then
-			if item.kind == "hat" and profile.equipped.hat == a then profile.equipped.hat = nil else profile.equipped[item.kind] = a end
-			Data.push(player)
-			Kit.wearHat(player)
-		end
-	elseif kind == "set" then
+	if kind == "set" then
 		if a == "sens" and type(b) == "number" and b == b then profile.settings.sens = math.clamp(b, 0.1, 3)
 		elseif (a == "bob" or a == "flashes") and type(b) == "boolean" then profile.settings[a] = b end
+	elseif kind == "watching" and m then
+		local info = m.dead[player] or m.captured[player]
+		local w = type(a) == "number" and Players:GetPlayerByUserId(a) or nil
+		if info then info.watching = w and m.players[w] and w or nil end
 	elseif kind == "revive" and m then revive(m, player)
 	elseif kind == "getout" and m and m.players[player] then Kit.leaveCupboard(player, m.players[player])
 	elseif kind == "giveup" and m and m.dead[player] then
@@ -392,10 +503,9 @@ end)
 local function onCharacter(player, char)
 	for _, d in char:GetDescendants() do if d:IsA("BasePart") then d.CollisionGroup = "GrandmaPlayers" end end
 	char.DescendantAdded:Connect(function(d) if d:IsA("BasePart") then d.CollisionGroup = "GrandmaPlayers" end end)
-	if not player:HasAppearanceLoaded() then local t = os.clock() repeat task.wait(0.1) until player:HasAppearanceLoaded() or os.clock() - t > 5 end
+	local t = os.clock()
+	while not char:IsDescendantOf(workspace) and os.clock() - t < 5 do task.wait() end
 	if char.Parent == nil then return end
-	Kit.makeKid(player, char)
-	Kit.wearHat(player)
 	fire("character", player, char)
 	local m = Kit.match
 	if m and m.players[player] then
@@ -406,7 +516,6 @@ local function onCharacter(player, char)
 end
 local function onPlayer(player)
 	player.CharacterAdded:Connect(function(char) onCharacter(player, char) end)
-	player:GetAttributeChangedSignal("Hat"):Connect(function() Kit.wearHat(player) end)
 	if player.Character then onCharacter(player, player.Character) end
 end
 Players.PlayerAdded:Connect(onPlayer)
@@ -452,62 +561,134 @@ if game.PrivateServerId ~= "" and game.PrivateServerOwnerId == 0 then
 	end
 end
 
----------------------------------------------------------------- LOBBY PORTALS
-local portals = {}
+---------------------------------------------------------------- THE BUS BAYS
+-- step into a bay and you're on that bus: everyone aboard gets the ticket screen (Client.GrandmaBay).
+-- It doesn't go until EVERYBODY on it has pressed READY. Whoever was first says how many it's for.
+local STAND = { Vector3.new(-1.5, 0, 2.5), Vector3.new(1.35, 0, 2.3), Vector3.new(-0.35, 0, -0.5), Vector3.new(2.15, 0, -0.8) } -- where you stand for the picture
+local bays, offUntilGone, told = {}, {}, {}
 for _, model in lobby.Portals:GetChildren() do
-	table.insert(portals, { zone = model.Zone, label = model.Sign.SurfaceGui.Label, mode = model:GetAttribute("Mode"), inside = {}, startAt = nil, coolUntil = 0 })
+	table.insert(bays, { bay = tonumber(model.Name:match("%d+")), zone = model.Zone, label = model.Sign.SurfaceGui.Label, mode = model:GetAttribute("Mode"), riders = {}, spot = {}, ready = {}, size = Config.MaxPlayers, startAt = nil, coolUntil = 0 })
 end
+Kit.on("leave", function(player) offUntilGone[player], told[player] = nil, nil end)
 local function inZone(zone, player)
 	local root = rootOf(player)
 	if not root then return false end
 	local p, s = zone.CFrame:PointToObjectSpace(root.Position), zone.Size / 2
 	return math.abs(p.X) <= s.X and math.abs(p.Y) <= s.Y and math.abs(p.Z) <= s.Z
 end
-local function launch(portal)
-	local list = portal.inside
-	portal.inside, portal.startAt = {}, nil
+local function floorOf(b) return b.zone.Position - Vector3.new(0, b.zone.Size.Y / 2 - 0.68, 0) end
+local function tellBay(b, leaving)
+	local ids, set = {}, {}
+	for i, p in b.riders do ids[i], set[i] = p.UserId, b.ready[p] == true end
+	local info = { bay = b.bay, mode = b.mode, size = b.size, riders = ids, ready = set, left = b.startAt and math.max(0, b.startAt - os.clock()) or nil, leaving = leaving }
+	for _, p in b.riders do remote:FireClient(p, "bay", info) end
+end
+-- everybody ready? Off we go, in a few seconds. Somebody's changed their mind? Then we wait
+local function checkReady(b)
+	local all = #b.riders > 0
+	for _, p in b.riders do if not b.ready[p] then all = false end end
+	if all then b.startAt = b.startAt or os.clock() + (#b.riders == 1 and 3 or Config.FullCountdown) else b.startAt = nil end
+end
+local function getOff(b, player, walk)
+	local i = table.find(b.riders, player)
+	if not i then return end
+	table.remove(b.riders, i)
+	b.spot[player], b.ready[player] = nil, nil
+	if #b.riders == 0 then b.size = Config.MaxPlayers end
+	checkReady(b)
+	if player.Parent then
+		remote:FireClient(player, "bay", nil)
+		if walk then
+			offUntilGone[player] = b
+			local at = floorOf(b) + Vector3.new(0, -0.5, 9.5)
+			moveTo(player, at, at + Vector3.zAxis * 10)
+		end
+	end
+	tellBay(b)
+end
+local function getOn(b, player)
+	table.insert(b.riders, player)
+	local taken = {}
+	for _, n in b.spot do taken[n] = true end
+	for n = 1, #STAND do if not taken[n] then b.spot[player] = n break end end
+	checkReady(b) -- (they're not ready yet, so it waits)
+	local at = floorOf(b) + STAND[b.spot[player] or 1]
+	moveTo(player, at, at + Vector3.zAxis * 10)
+	tellBay(b)
+end
+local function launch(b)
+	local list = b.riders
+	tellBay(b, true)
+	b.riders, b.spot, b.ready, b.startAt, b.size, b.since = {}, {}, {}, nil, Config.MaxPlayers, nil
 	if not RunService:IsStudio() then
 		-- published game: every group gets its own private server
-		portal.coolUntil = os.clock() + 15
+		b.coolUntil = os.clock() + 15
 		local options = Instance.new("TeleportOptions")
 		options.ShouldReserveServer = true
-		options:SetTeleportData({ count = #list, mode = portal.mode })
+		options:SetTeleportData({ count = #list, mode = b.mode })
 		local ok, err = pcall(TeleportService.TeleportAsync, TeleportService, game.PlaceId, list, options)
-		if ok then return end
-		warn("Portal teleport failed:", err)
+		if ok then
+			task.delay(14, function() for _, p in list do if p.Parent then remote:FireClient(p, "bay", nil) end end end) -- (still here? let them go)
+			return
+		end
+		warn("Bus teleport failed:", err)
 	end
-	if not Kit.match then task.spawn(runMatch, list, portal.mode) end
+	if not Kit.match then task.spawn(runMatch, list, b.mode) else for _, p in list do remote:FireClient(p, "bay", nil) end end
 end
+action.OnServerEvent:Connect(function(player, kind, what, n)
+	if kind ~= "bay" then return end
+	for _, b in bays do
+		if table.find(b.riders, player) then
+			local first = b.riders[1] == player
+			if what == "off" then getOff(b, player, true)
+			elseif what == "ready" or what == "go" then
+				b.ready[player] = (what == "go" or not b.ready[player]) and true or nil
+				checkReady(b)
+				tellBay(b)
+			elseif what == "size" and first and type(n) == "number" and n == math.floor(n) and n >= #b.riders and n <= Config.MaxPlayers and n ~= b.size then
+				b.size = n
+				tellBay(b)
+			end
+			return
+		end
+	end
+end)
 
 while true do
-	task.wait(0.25)
+	task.wait(0.2)
 	local now = os.clock()
-	for _, portal in portals do
+	for _, b in bays do
 		local busy = RunService:IsStudio() and Kit.match ~= nil
-		if busy or now < portal.coolUntil then
-			portal.inside, portal.startAt = {}, nil
-			portal.label.Text = busy and "In use" or "Off you go"
+		if busy or now < b.coolUntil then
+			for i = #b.riders, 1, -1 do getOff(b, b.riders[i]) end
+			b.label.Text = busy and "In use" or "Off you go"
 			continue
 		end
-		for i = #portal.inside, 1, -1 do
-			local p = portal.inside[i]
-			if not p.Parent or not inZone(portal.zone, p) then table.remove(portal.inside, i) end
+		for i = #b.riders, 1, -1 do
+			local p = b.riders[i]
+			if not p.Parent or not inZone(b.zone, p) then getOff(b, p) end
 		end
 		for _, p in Players:GetPlayers() do
-			if #portal.inside < Config.MaxPlayers and ready(p) and Data.get(p) and not table.find(portal.inside, p) and inZone(portal.zone, p) then
-				table.insert(portal.inside, p)
+			local here = inZone(b.zone, p)
+			if offUntilGone[p] == b and not here then offUntilGone[p] = nil end
+			if here and offUntilGone[p] ~= b and ready(p) and Data.get(p) and not table.find(b.riders, p) then
+				if #b.riders < b.size then getOn(b, p)
+				elseif now - (told[p] or 0) > 6 then told[p] = now remote:FireClient(p, "toast", "Full up!", "Try one of the other buses.") end
 			end
 		end
-		local n = #portal.inside
-		if n == 0 then
-			portal.startAt = nil
-			portal.label.Text = "0/" .. Config.MaxPlayers
+		local n = #b.riders
+		if n == 0 then b.label.Text = "0/" .. Config.MaxPlayers
 		else
-			portal.startAt = portal.startAt or now + Config.Countdown
-			if n == Config.MaxPlayers then portal.startAt = math.min(portal.startAt, now + Config.FullCountdown) end
-			local left = math.ceil(portal.startAt - now)
-			portal.label.Text = string.format("%d/%d   %ds", n, Config.MaxPlayers, math.max(left, 0))
-			if left <= 0 then launch(portal) end
+			local set = 0
+			for _, p in b.riders do if b.ready[p] then set += 1 end end
+			b.label.Text = b.startAt and string.format("%d/%d   %ds", n, b.size, math.max(math.ceil(b.startAt - now), 0)) or string.format("%d/%d   %d ready", n, b.size, set)
+			-- one of you's wandered off and left it running? The rest shouldn't have to sit there all night
+			b.since = set > 0 and set < n and (b.since or now) or nil
+			if b.since and now - b.since > Config.ReadyPatience then
+				b.since = nil
+				for i = n, 1, -1 do local p = b.riders[i] if not b.ready[p] then getOff(b, p, true) remote:FireClient(p, "toast", "The bus couldn't wait", "Press READY next time.") end end
+			end
+			if b.startAt and now >= b.startAt then launch(b) end
 		end
 	end
 end

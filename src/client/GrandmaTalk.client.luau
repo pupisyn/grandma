@@ -50,6 +50,9 @@ local function finish(tellServer, hard)
 	local c = now
 	if not c then return end
 	now = nil
+	state.talker, state.talkName, state.talkMood = nil, nil, nil
+	for p in state.unseen or {} do for _, q in p.Character and p.Character:GetDescendants() or {} do if q:IsA("BasePart") or q:IsA("Decal") then q.LocalTransparencyModifier = 0 end end end
+	state.unseen = nil
 	key_.Parent = nil
 	RunService:UnbindFromRenderStep("GrandmaTalkCamera")
 	if tellServer then remote:FireServer("done", c.id) end
@@ -108,6 +111,7 @@ local function showLine(c)
 	words.TextColor3 = mood == "wrong" and Color3.fromRGB(255, 130, 120) or Ui.BONE
 	words.TextTransparency = mood == "whisper" and 0.15 or 0
 	if mood == "shout" then Ui.shake(0.2, 0.4) end
+	state.talker, state.talkName, state.talkMood = c.model, c.name, mood -- (GrandmaFaces)
 	if Ui.speak then Ui.speak(c.name, c.said) end
 	tag.Rotation = -6
 	tween(tag, 0.3, { Rotation = -1.5 }, Enum.EasingStyle.Back)
@@ -119,6 +123,10 @@ local function advance()
 	if c.typed < c.full then
 		c.typed = c.full
 		words.MaxVisibleGraphemes = -1
+		return
+	end
+	if c.shared then -- (everybody has to press. The server says when it's time for the next one)
+		if not c.pressed then c.pressed = true remote:FireServer("next", c.id, c.i) Ui.oneShot(Config.Sounds.tap, 0.25, 1.2, 0.2) end
 		return
 	end
 	c.i += 1
@@ -151,7 +159,7 @@ local function open(id, model, name, lines, opts)
 	local before = now
 	local home = before and before.home or (camera.CameraType ~= Enum.CameraType.Scriptable and camera.CFrame or nil) or CFrame.new(root and root.Position + Vector3.new(0, 1.5, 0) or camera.CFrame.Position)
 	returning += 1
-	local c = { id = id, lines = lines, name = name, i = 1, opened = os.clock(), home = home, from = camera.CFrame, fov = camera.FieldOfView, blip = 0 }
+	local c = { id = id, model = model, lines = lines, name = name, i = 1, opened = os.clock(), home = home, from = camera.CFrame, fov = camera.FieldOfView, blip = 0, shared = opts and opts.shared }
 	now = c
 	state.talking = true
 	gui.Enabled, catch.Visible, held = true, true, nil
@@ -161,6 +169,7 @@ local function open(id, model, name, lines, opts)
 	local touch, pad = UserInputService.PreferredInput == Enum.PreferredInput.Touch, UserInputService.PreferredInput == Enum.PreferredInput.Gamepad
 	key.Text = touch and "TAP" or pad and "A" or "E"
 	key.TextSize = touch and 16 or 22
+	c.key, c.keySize = key.Text, key.TextSize
 	who.Text = tostring(name or "")
 	tween(top, 0.45, { Size = UDim2.fromScale(1, 0.11) }, Enum.EasingStyle.Quad)
 	tween(bottom, 0.45, { Size = UDim2.fromScale(1, 0.11) }, Enum.EasingStyle.Quad)
@@ -171,7 +180,7 @@ local function open(id, model, name, lines, opts)
 	-- where the camera goes: in front of their face, from a kid's height, not inside anything
 	local dir = Vector3.new(0, 0, -1)
 	if head then
-		local d = ((root.Position - head.Position) * Vector3.new(1, 0, 1))
+		local d = (((c.shared and opts.from or root.Position) - head.Position) * Vector3.new(1, 0, 1)) -- (all of you see the same picture)
 		if d.Magnitude < 0.5 then d = head.CFrame.LookVector * Vector3.new(1, 0, 1) end
 		dir = d.Unit
 		if not me:GetAttribute("Seated") and not root.Anchored then
@@ -216,6 +225,7 @@ local function open(id, model, name, lines, opts)
 		end
 	end
 	hideMe(true)
+	key_:FindFirstChildOfClass("PointLight").Brightness = state.area == "yard" and 0.15 or 0.8 -- (there's plenty of light outside)
 	RunService:UnbindFromRenderStep("GrandmaTalkBack")
 	RunService:BindToRenderStep("GrandmaTalkCamera", Enum.RenderPriority.Camera.Value + 1, function(dt)
 		local t = os.clock()
@@ -234,6 +244,17 @@ local function open(id, model, name, lines, opts)
 			dof.Enabled, dof.FocusDistance = true, d
 			key_.Parent = camera
 			key_.CFrame = goal * CFrame.new(1.6, 1.2, 0.8)
+			-- a friend who's stood right in front of the lens isn't drawn
+			local unseen = {}
+			for _, p in Players:GetPlayers() do
+				local r = p ~= me and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+				if r then
+					local along = math.clamp((r.Position - eye):Dot((at - eye).Unit), 0, (at - eye).Magnitude)
+					if (r.Position - (eye + (at - eye).Unit * along)).Magnitude < 2.6 then unseen[p] = true end
+					for _, q in p.Character:GetDescendants() do if q:IsA("BasePart") or q:IsA("Decal") then q.LocalTransparencyModifier = unseen[p] and 1 or 0 end end
+				end
+			end
+			state.unseen = unseen
 		end
 		hideMe(true)
 		if workspace:GetAttribute("GrandmaFastTalk") and RunService:IsStudio() and t - c.opened > 1 then finish(true) return end -- Studio only, for testing
@@ -249,7 +270,7 @@ local function open(id, model, name, lines, opts)
 			c.doneAt = nil
 		else
 			c.doneAt = c.doneAt or t
-			if t - c.doneAt > 6 and t - c.startedAt > 7.5 then advance() end -- nobody pressing: carry on before the game gives up
+			if not c.shared and t - c.doneAt > 6 and t - c.startedAt > 7.5 then advance() end -- nobody pressing: carry on before the game gives up
 		end
 		words.Position = c.mood == "scared" and UDim2.fromOffset(40 + math.noise(t * 22, 0) * 3, 60 + math.noise(0, t * 22) * 3) or UDim2.fromOffset(40, 60)
 		nextBall.Size = c.typed >= c.full and UDim2.fromOffset(52 + math.sin(t * 6) * 3, 52 + math.sin(t * 6) * 3) or UDim2.fromOffset(46, 46)
@@ -257,10 +278,15 @@ local function open(id, model, name, lines, opts)
 			local p = math.clamp((t - held) / 1, 0, 1)
 			ringStroke.Thickness = 4 + p * 8
 			skipLine.Text = "skipping" .. string.rep(".", math.floor(p * 4))
-			if p >= 1 then held = nil finish(true) end
+			if p >= 1 then
+				held = nil
+				if c.shared then c.voted = true remote:FireServer("skip", c.id) else finish(true) end
+			end
 		else
 			ringStroke.Thickness = 4
-			skipLine.Text = "hold to skip"
+			local v = c.votes
+			skipLine.Text = v and v[3] > 0 and "skip? " .. v[3] .. " of " .. v[4] or c.voted and "you want to skip" or "hold to skip"
+			if v and v[2] > 1 then key.Text, key.TextSize = c.pressed and v[1] .. "/" .. v[2] or c.key, c.pressed and 19 or c.keySize end
 		end
 	end)
 end
@@ -268,6 +294,10 @@ end
 remote.OnClientEvent:Connect(function(kind, id, model, name, lines, opts)
 	if kind == "open" then
 		open(id, model, name, lines, opts)
+	elseif kind == "line" and now and now.id == id then -- (model = which line)
+		now.i, now.pressed = model, false
+		if now.lines[model] then showLine(now) end
+	elseif kind == "votes" and now and now.id == id then now.votes = { model, name, lines, opts }
 	elseif kind == "close" and now and (id == nil or now.id == id) then
 		finish(false)
 	end

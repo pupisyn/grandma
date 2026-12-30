@@ -49,6 +49,7 @@ function Kit.openTask(m, player, def, done)
 	number += 1
 	local id = def.id or ("solo:" .. number)
 	local b = benches[id]
+	if b and def.fresh and #Kit.atBench(id) == 0 then b = nil end -- (one you come back to: it starts again each time)
 	if not b or b.solved or b.m ~= m then
 		b = { id = id, def = def, m = m, number = number, seed = rng:NextInteger(1, 1e6), log = {}, helpers = {}, clean = true }
 		benches[id] = b
@@ -128,7 +129,7 @@ taskRemote.OnServerEvent:Connect(function(player, id, answer)
 		taskRemote:FireClient(player, "wrong")
 		sendTo(b, player, "wrong")
 		if info.role ~= "Handyman" then -- mistakes are loud
-			if Kit.noise then Kit.noise(b.m, root.Position, 60) end
+			if Kit.noise then Kit.noise(b.m, root.Position, 60 * (info.nimble or 1), player) end
 		end
 	end
 end)

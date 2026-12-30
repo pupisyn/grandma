@@ -37,13 +37,17 @@ local function newNPC(kind, parent)
 	local now = hum.HipHeight + root.Size.Y / 2 + (model.Head.Position.Y - root.Position.Y) + model.Head.Size.Y / 2
 	model:ScaleTo(model:GetScale() * height / now)
 	local foot = hum.HipHeight + root.Size.Y / 2
-	-- the solid bit: taller than the person, so nobody can stand on their head
-	local wide = (kind == "Grandma" or kind == "TrueForm") and 3 or 2.4
+	-- the solid bit: taller than the person, so nobody can stand on their head.
+	-- Not Grandma! She moves about like a train, and anything solid on rails THROWS people. Your own screen keeps you
+	-- from walking through her instead (GrandmaMovement), gently.
+	local her = kind == "Grandma" or kind == "TrueForm"
+	local wide = her and 3 or 2.4
 	local solid = Instance.new("Part")
 	solid.Name, solid.Shape, solid.Transparency = "Solid", Enum.PartType.Cylinder, 1
 	solid.Size = Vector3.new(height + 1.5, wide, wide)
 	solid.Massless, solid.CanTouch, solid.CastShadow = true, false, false
 	solid.CollisionGroup = "GrandmaNPC"
+	solid.CanCollide = not her
 	local weld = Instance.new("Weld")
 	weld.Part0, weld.Part1 = root, solid
 	local UP = CFrame.Angles(0, 0, math.pi / 2)
@@ -171,15 +175,26 @@ local function newNPC(kind, parent)
 		model:SetAttribute("NeckUp", up)
 		model:SetAttribute("NeckTilt", tilt)
 	end
-	function npc.solid(on) solid.CanCollide = on end
+	function npc.solid(on) solid.CanCollide = on and not her end
 	return npc
 end
 
 local function newGrandma(parent, look, true_)
 	local g = newNPC(true_ and "TrueForm" or "Grandma", parent)
+	g.model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent -- (every bit of her, always on everybody's computer: a film copies her, and a copy made too soon has no glasses)
 	for _, p in g.model:GetChildren() do
 		if p.Name == "Glasses" then p.Color = COLOURS[look.glasses]
 		elseif p.Name == "Brooch" then p.Color = COLOURS[look.brooch] end
+	end
+	-- (THE THING) no glasses, no eyes: they go white. She doesn't need them any more
+	function g.blind()
+		for _, p in g.model:GetChildren() do
+			if p.Name == "Glasses" or p.Name == "Lens" or p.Name == "GlassesRivet" then p:Destroy()
+			elseif p.Name == "ThingIris" then p.Color = Color3.fromRGB(196, 202, 196)
+			elseif p.Name == "ThingPupil" then p.Color, p.Material = Color3.fromRGB(226, 232, 226), Enum.Material.Neon end
+		end
+		g.model:SetAttribute("Blind", true)
+		g.model:SetAttribute("Crawl", true) -- (and down she goes, on all eights: Client.GrandmaThing)
 	end
 	g.isTrue = true_
 	g.busyUntil = 0
@@ -196,21 +211,6 @@ local function newGrandma(parent, look, true_)
 end
 Kit.newNPC, Kit.newGrandma = newNPC, newGrandma
 
--- players are kids: 3.8 studs tall, eyes at Grandma's stomach
-function Kit.makeKid(player, char)
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	local root, head = char:FindFirstChild("HumanoidRootPart"), char:FindFirstChild("Head")
-	if not (hum and root and head) then return end
-	local t = os.clock()
-	while not char:IsDescendantOf(workspace) and os.clock() - t < 3 do task.wait() end
-	for _ = 1, 2 do -- twice, because Roblox sometimes re-scales a new avatar once
-		local now = hum.HipHeight + root.Size.Y / 2 + (head.Position.Y - root.Position.Y) + head.Size.Y / 2
-		if now > 2 then char:ScaleTo(char:GetScale() * Config.Size.kid / now) end
-		task.wait(0.3)
-		if not char.Parent then return end
-	end
-end
-
--- hats and everything else you wear are drawn on each screen by GrandmaWear
-function Kit.wearHat() end
+-- players are all the same base kid (StarterPlayer.StarterCharacter, made by Tools.GrandmaKidBuild): 3.8 studs tall, eyes at Grandma's stomach.
+-- Skins and everything else they wear are drawn on each screen by GrandmaWear
 end

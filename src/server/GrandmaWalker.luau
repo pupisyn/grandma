@@ -1,7 +1,11 @@
 -- WALKER: moves people like puppets on a rail. Their roots are anchored, so they CAN'T trip, be shoved or fall over.
 -- NOBODY GOES THROUGH A WALL: paths are checked for her width, and every single step is checked against the building
 -- (Place.shell(): walls, floors, shut doors, windows) before it's taken.
+-- In the building she finds her way with GrandmaNav (her own map of every bit of floor). Out in the village it's Roblox's path finder.
 return function(Kit)
+local Nav = require(script.Parent:WaitForChild("GrandmaNav"))(Kit)
+Kit.Nav = Nav
+if not Kit.noHeartbeat then task.spawn(Nav.start) end
 local Pathfinding, RunService, Players = game:GetService("PathfindingService"), game:GetService("RunService"), game:GetService("Players")
 local Place = Kit.Place
 local walkers = {} -- [npc] = state
@@ -206,11 +210,42 @@ local function state(npc)
 end
 
 local W = {}
+local function indoors(p) return Nav.ready and p.Z > 1200 end
+-- in the building: straight at it if there's nothing in the way, and round the corners if there is
+local function goInside(npc, s, goal, now)
+	if s.busy then s.busy, s.token = false, nil end
+	if now >= (s.nextLook or 0) then
+		s.nextLook = now + 0.09
+		if Nav.clear(s.feet, goal) then
+			s.goal, s.points, s.i, s.direct, s.fails, s.detours = goal, { goal }, 1, true, 0, 0
+			return
+		end
+	elseif s.direct and s.points then return end
+	local fresh = not s.direct and s.points and s.goal
+	if fresh and (s.goal - goal).Magnitude < 1.6 then return end
+	if now - s.lastPath < (fresh and (s.long and 0.8 or 0.24) or 0.06) or now - (s.bad or -9) < 0.12 then return end
+	s.lastPath, s.direct = now, false
+	local points, length, reached = Nav.path(s.feet, goal, npc.keys)
+	if not points or #points < 2 then
+		s.fails += 1
+		s.points, s.goal, s.bad = nil, nil, now
+		return
+	end
+	s.long, s.partial = length > 85, not reached
+	if not reached and length < 2 then -- as near as she can get
+		s.fails += 1
+		s.points, s.goal, s.bad, s.done = nil, nil, now, true
+		return
+	end
+	s.fails = 0
+	s.goal, s.points, s.i, s.detours = goal, rounded(throughDoors(points)), 2, 0
+end
 -- head for a place. Call it as often as you like
 function W.go(npc, goal, speed)
 	local s = state(npc)
 	s.want, s.face, s.done = speed, nil, false
 	local now = os.clock()
+	if indoors(s.feet) and indoors(goal) then return goInside(npc, s, goal, now) end
 	if s.goal and (s.goal - goal).Magnitude < 2.5 and (s.points or s.busy) then return end
 	if s.busy or now - s.lastPath < 0.35 or now - (s.bad or -9) < 0.5 then return end
 	s.lastPath = now
@@ -243,8 +278,9 @@ function W.go(npc, goal, speed)
 end
 function W.stop(npc)
 	local s = walkers[npc]
-	if s then s.points, s.goal, s.want, s.token, s.busy = nil, nil, 0, nil, false end
+	if s then s.points, s.goal, s.want, s.token, s.busy, s.direct, s.nextLook = nil, nil, 0, nil, false, false, 0 end
 end
+function W.partial(npc) local s = walkers[npc] return s ~= nil and s.partial == true end -- she can't get right up to it
 -- stand still and turn towards something
 function W.face(npc, at)
 	W.stop(npc)
@@ -281,7 +317,8 @@ end
 local function openFor(npc, door, s, now)
 	if door:GetAttribute("Locked") and not npc.keys then return false end
 	if Kit.openDoor then Kit.openDoor(door.Name, 7, s.speed > 14) end
-	s.wait = now + 0.45
+	local c = door:GetAttribute("Centre")
+	if not c or flat(c - s.feet).Magnitude < 2.6 then s.wait = now + (s.speed > 13 and 0.1 or 0.3) end -- (at a run she barges straight through)
 	return true
 end
 -- one step, never through anything. Returns the new feet, or nil to stay put
@@ -296,7 +333,8 @@ local function safeStep(npc, s, to, now)
 		if not openFor(npc, door, s, now) then s.stuck = true end
 		return nil
 	end
-	-- something in the way (an open door leaf, a corner): head for a later bit of the route, or step round it
+	if door then return to end -- it's open: she pushes past it
+	-- something in the way (a corner): head for a later bit of the route, or step round it
 	s.detours = s.detours or 0
 	if s.points and s.detours < 8 then
 		for k = math.min(#s.points, s.i + 3), s.i + 1, -1 do
@@ -347,17 +385,19 @@ function W.tick(dt, now)
 		local turning = 0
 		local point = s.points and s.points[s.i]
 		if point and now < (s.wait or 0) then
-			s.speed = 0 -- waiting for a door to swing
+			s.speed = s.want > 13 and s.speed * math.max(0, 1 - 3 * dt) or 0 -- waiting for a door to swing
 		elseif point then
 			local off = turn(s, flat(point - s.feet).Magnitude > 0.05 and flat(point - s.feet) or Vector3.new(-math.sin(s.yaw), 0, -math.cos(s.yaw)), dt, s.want > 14 and 9 or 6.5)
-			-- slow down for sharp corners, speed up gently
-			local target = s.want * math.clamp(1.25 - off * 0.55, 0.25, 1)
-			s.speed += math.clamp(target - s.speed, -40 * dt, 18 * dt)
+			-- slow down for sharp corners, speed up gently (not so gently when she's after somebody)
+			local target = s.want * math.clamp(1.3 - off * 0.5, s.want > 11 and 0.42 or 0.25, 1)
+			s.speed += math.clamp(target - s.speed, -40 * dt, (s.want > 11 and 34 or 16) * dt)
 			local step = s.speed * dt
 			-- a shut door just ahead: open it before she gets there
 			if doorsFolder and now > s.door then
-				local hit, door = wallInWay(s.feet, s.feet + flat(point - s.feet).Unit * 3.5, 0)
-				if hit and door and not swungOpen(door) then s.door = now + 0.3 openFor(npc, door, s, now) end
+				local way = flat(point - s.feet)
+				local hit, door
+				if way.Magnitude > 0.05 then hit, door = wallInWay(s.feet, s.feet + way.Unit * (3 + s.speed * 0.28), 0) end
+				if hit and door and not swungOpen(door) then s.door = now + 0.25 openFor(npc, door, s, now) end
 			end
 			while point and step > 0 do
 				-- only distance along the ground counts: a rug or a step can sit higher than the route says
@@ -381,13 +421,17 @@ function W.tick(dt, now)
 				end
 			end
 			-- shuffling about on one spot: think again
-			if not s.markAt or now - s.markAt > 2.2 then
-				if s.mark and s.markAt and now - s.markAt < 3 and flat(s.feet - s.mark).Magnitude < 1.2 and s.want > 3 then s.stuck = true end
+			if not s.markAt or now - s.markAt > 1.1 then
+				if s.mark and s.markAt and now - s.markAt < 1.6 and flat(s.feet - s.mark).Magnitude < 0.9 and s.want > 3 and now > (s.wait or 0) + 0.3 then s.stuck = true end
 				s.mark, s.markAt = s.feet, now
 			end
-			if s.stuck then -- walls win: forget this route and think again
+			if s.stuck then -- walls win: forget this route, and remember not to come this way for a bit
 				s.stuck = false
-				s.points, s.goal, s.speed, point = nil, nil, 0, nil
+				local ahead = point or s.points[#s.points]
+				if indoors(s.feet) and ahead and flat(ahead - s.feet).Magnitude > 0.3 then Nav.avoid(s.feet + flat(ahead - s.feet).Unit * math.min(3, flat(ahead - s.feet).Magnitude), 6) end
+				s.points, s.goal, s.speed, point, s.direct = nil, nil, 0, nil, false
+				s.nextLook = now + 0.6
+				s.stuckCount = (s.stuckCount or 0) + 1
 				s.fails += 1
 				s.bad = now
 			elseif not point then s.points, s.done = nil, true end
@@ -418,6 +462,7 @@ end
 if not Kit.noHeartbeat then
 	RunService.Heartbeat:Connect(function(dt) W.tick(math.min(dt, 0.1), os.clock()) end)
 end
-W.wallInWay, W.compute = wallInWay, compute
+W.wallInWay, W.compute, W.Nav = wallInWay, compute, Nav
+W.walkers = walkers
 return W
 end

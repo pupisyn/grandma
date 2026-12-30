@@ -141,6 +141,8 @@ local function newBench(id, show)
 		clockFill.Size = UDim2.fromScale(k, 1)
 	end
 	function s.send(answer) taskRemote:FireServer(id, answer) end
+	function s.speak(who, w) if Ui.speak then Ui.speak(who, w) end end
+	function s.hush() if Ui.hush then Ui.hush() end end
 
 	-- a droopy cable made of little rods
 	function s.cable(n, thick, colour, material)
@@ -259,7 +261,7 @@ local function press()
 	if o then
 		bench.held = o
 		local p = spot(o)
-		tellOthers("down", table.find(bench.grabs, o), p)
+		if not o.solo then tellOthers("down", table.find(bench.grabs, o), p) end
 		if o.down then task.spawn(o.down, o, p) end
 	end
 end
@@ -269,7 +271,7 @@ local function release()
 	if o then
 		bench.held = nil
 		local p = spot(o)
-		tellOthers("up", table.find(bench.grabs, o), p)
+		if not o.solo then tellOthers("up", table.find(bench.grabs, o), p) end
 		if o.up then task.spawn(o.up, o, p) end
 	end
 end
@@ -392,10 +394,12 @@ local function open(id, show, seed, log)
 	shut()
 	hands = {}
 	local root = me.Character and me.Character:FindFirstChild("HumanoidRootPart")
+	if show.kind == "photo" and root and Ui.takePhoto then Ui.takePhoto(show, function(answer) taskRemote:FireServer(id, answer) end) return end -- (GrandmaPhotos)
 	if not games[show.kind] or not root then return end
 	ORIGIN = CFrame.new(root.Position.X, math.max(root.Position.Y, 0) + 170, root.Position.Z)
 	state.tasking, state.eye = true, root.Position + V(0, 1.6, 0) -- the rest of the game still thinks you're standing where you are
 	bench = newBench(id, show)
+	bench.tell = function(k) tellOthers("key", k) end
 	title.Text, hint.Text, hint.TextColor3, caption.Text = show.title, show.hint or "", BONE, ""
 	local screen = workspace.CurrentCamera.ViewportSize
 	local low = screen.X / screen.Y < 1.6 and 76 or 0 -- on narrow screens the words go under the notes and the clock

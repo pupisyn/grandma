@@ -1,7 +1,10 @@
 -- ACCESSORIES from The Lost Property Office. Every one is made of ordinary parts, and most of them move.
 -- W.build(id) -> rig;  W.pose(rig, anchors, k, t, ctx) puts it on. anchors = { Head = CFrame, Torso = CFrame }.
 -- Numbers are for a head 1.2 studs big; k scales them to whoever is wearing it. -Z is the face, +Z is the back.
+-- (anchors.kT is the size for things on the chest: the kids have big heads and little chests.) More accessories are in GrandmaWearables2.
 local W = {}
+local shapes = game:GetService("ReplicatedStorage"):FindFirstChild("GrandmaShapes")
+local posing -- the rig being moved right now
 local V, A, rad = Vector3.new, CFrame.Angles, math.rad
 local function cf(x, y, z, rx, ry, rz) return CFrame.new(x, y, z) * A(rad(rx or 0), rad(ry or 0), rad(rz or 0)) end
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
@@ -16,12 +19,15 @@ local function group(on, pivot, motion)
 end
 -- shape: "box", "ball", "egg" (stretched ball), "cyl" (along X), "disc" (flat round, size = width, height, depth), "wedge"
 local function add(g, shape, size, at, colour, mat, more)
-	local p = Instance.new(shape == "wedge" and "WedgePart" or "Part")
+	local made = shapes and shapes:FindFirstChild(shape)
+	local p = made and made:Clone() or Instance.new(shape == "wedge" and "WedgePart" or "Part")
+	p.Name = "Part"
 	p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Massless, p.CastShadow = true, false, false, false, true, false
-	p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+	if not made then p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth end
 	p.Color, p.Material = colour, mat or M.SmoothPlastic
 	local mesh
-	if shape == "egg" then
+	if made then -- (one of our own shapes)
+	elseif shape == "egg" then
 		mesh = Instance.new("SpecialMesh")
 		mesh.MeshType, mesh.Parent = Enum.MeshType.Sphere, p
 	elseif shape == "disc" then
@@ -31,6 +37,7 @@ local function add(g, shape, size, at, colour, mat, more)
 	elseif shape == "ball" then p.Shape = Enum.PartType.Ball
 	elseif shape == "cyl" then p.Shape = Enum.PartType.Cylinder end
 	for key, v in more or {} do p[key] = v end
+	size = p:IsA("PartOperation") and more and more.Size or size
 	p.Parent = rig.model
 	table.insert(g.parts, { p = p, at = at, size = size })
 	return p
@@ -60,6 +67,11 @@ local function number(part, face, words, colour)
 	l.Parent, g.Parent = g, part
 end
 
+local H = { M = M, V = V, A = A, rad = rad, sin = sin, cos = cos, pi = pi, cf = cf, rgb = rgb, group = group, add = add, rod = rod, ring = ring, light = light, number = number }
+function H.last() return rig.groups[#rig.groups] end
+function H.follow(o) rig.follow = o end
+-- an angle that keeps going at whatever speed you ask for
+function H.spin(key, step) posing.spins = posing.spins or {} posing.spins[key] = (posing.spins[key] or 0) + step return posing.spins[key] end
 local CREAM, OX, BRASS, DARK, WOOD = rgb(236, 224, 194), rgb(128, 28, 36), rgb(196, 160, 84), rgb(32, 26, 28), rgb(96, 62, 40)
 local D = {}
 
@@ -428,12 +440,25 @@ function D.hat_horns()
 	end
 end
 
+do
+	local more = script.Parent:FindFirstChild("GrandmaWearables2") or script.Parent:WaitForChild("GrandmaWearables2", 5)
+	if more then for id, f in require(more)(H) do D[id] = f end end
+end
+local SHIFT = {
+	hat_raven = { CFrame.new(0.86, -0.95, 0), { back = 1.3, side = -0.95, hop = 0.55, quick = 4 } },
+	hat_cat = { CFrame.new(-0.82, -0.95, 0), { back = 1.2, side = 1.0, fly = 0.35 } },
+}
 function W.has(id) return D[id] ~= nil end
 function W.build(id)
 	if not D[id] then return nil end
 	rig = { id = id, groups = {}, model = Instance.new("Model") }
 	rig.model.Name = "Wear_" .. id
 	D[id]()
+	local s = SHIFT[id] -- these used to sit on a shoulder. There's no room up there next to a head this size, so now they come along behind
+	if s then
+		rig.follow = s[2]
+		for _, g in rig.groups do if g.on == "Torso" then g.on, g.pivot = "Pet", s[1] * g.pivot end end
+	end
 	local made = rig
 	rig = nil
 	return made
@@ -442,27 +467,63 @@ end
 local function scaled(c, k) return c.Rotation + c.Position * k end
 function W.pose(r, anchors, k, t, ctx)
 	local parts, cfs = {}, {}
+	posing = r
+	local kT = anchors.kT or k
 	if r.k ~= k then
 		r.k = k
 		for _, g in r.groups do
+			g.k = (g.on == "Torso" or g.on == "Follow" or g.on == "World") and kT or k
 			for _, e in g.parts do
-				e.p.Size = e.size * k
+				e.p.Size = e.size * g.k
 				local mesh = e.p:FindFirstChildOfClass("SpecialMesh")
 				if mesh and mesh.MeshType == Enum.MeshType.Cylinder then mesh.Scale = V(1, 1, 1) end
 			end
 		end
 	end
 	local function place(g, base)
+		local s = g.pulse and g.pulse(t, ctx) -- some things swell and shrink
 		for _, e in g.parts do
 			table.insert(parts, e.p)
-			table.insert(cfs, base * scaled(e.at, k))
+			if s then
+				e.p.Size = e.size * s * g.k
+				table.insert(cfs, base * (e.at.Rotation + e.at.Position * s * g.k))
+			else table.insert(cfs, base * scaled(e.at, g.k)) end
 		end
+	end
+	local petBase
+	if r.follow and anchors.Torso then
+		-- a follower: trots, hops or flies along just behind you
+		local o, torso = r.follow, anchors.Torso
+		local floor = anchors.Floor or (torso.Position.Y - 2)
+		local look = torso.LookVector * V(1, 0, 1)
+		look = look.Magnitude > 0.01 and look.Unit or V(0, 0, -1)
+		local want = torso.Position - look * o.back + look:Cross(V(0, 1, 0)) * o.side
+		if o.circle then want += V(cos(t * 1.3), 0, sin(t * 1.3)) * o.circle end
+		want = V(want.X, 0, want.Z)
+		if not r.pet or (r.pet - want).Magnitude > 14 then r.pet, r.petLook = want, look end
+		local dt = ctx.dt or 0.016
+		local step = (want - r.pet) * (1 - math.exp(-dt * (o.quick or 3.4)))
+		r.pet += step
+		local v = step.Magnitude / math.max(dt, 0.001)
+		r.petSpeed = (r.petSpeed or 0) + (v - (r.petSpeed or 0)) * math.min(1, dt * 8)
+		local face = v > 0.7 and step.Unit or look
+		r.petLook = r.petLook:Lerp(face, 1 - math.exp(-dt * 7))
+		if r.petLook.Magnitude < 0.05 then r.petLook = face end
+		r.petPhase = (r.petPhase or 0) + dt * (4 + math.min(r.petSpeed, 20) * 0.7)
+		local going = math.clamp(r.petSpeed / 3, 0, 1)
+		local up = o.fly and o.fly or o.hop and math.abs(sin(r.petPhase)) * o.hop * going or 0
+		r.petY = (r.petY or floor) + (floor - (r.petY or floor)) * (1 - math.exp(-dt * 12))
+		ctx.pet = r.petSpeed
+		petBase = CFrame.lookAlong(r.pet + V(0, r.petY + up, 0), r.petLook) * A(0, 0, rad(o.waddle and sin(r.petPhase * 1.6) * o.waddle * going or 0))
 	end
 	for _, g in r.groups do
 		if g.on == "World" then continue end
-		if g.on == "Follow" then
+		if g.on == "Pet" then
+			if petBase then place(g, petBase * scaled(g.pivot, k) * (g.motion and scaled(g.motion(t, ctx), k) or CFrame.new())) end
+		elseif g.on == "Follow" then
 			-- a ball of yarn that rolls along behind, trailing its thread back to you
 			local torso = anchors.Torso
+			local k = kT
 			local floor = anchors.Floor or (torso.Position.Y - 2.2 * k)
 			local back = torso.Position - torso.LookVector * Vector3.new(1, 0, 1) * 2.6 * k + torso.RightVector * 0.7 * k
 			local want = V(back.X, floor + 0.45 * k, back.Z)
@@ -488,8 +549,8 @@ function W.pose(r, anchors, k, t, ctx)
 		else
 			local a = anchors[g.on]
 			if a then
-				local base = a * scaled(g.pivot, k)
-				if g.motion then base *= scaled(g.motion(t, ctx), k) end
+				local base = a * scaled(g.pivot, g.k)
+				if g.motion then base *= scaled(g.motion(t, ctx), g.k) end
 				place(g, base)
 			end
 		end

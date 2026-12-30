@@ -21,13 +21,17 @@ local function flatDist(a, b) return V(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
 ---------------------------------------------------------------- DOORS
 local doors = {}
+-- (once, and not too loud. If the same door's only just creaked, it keeps quiet)
 local function doorSound(d, id, volume)
+	local loud = volume > 0.5
+	if os.clock() - (d.creaked or -9) < (loud and 0.6 or 2.6) then return end
+	d.creaked = os.clock()
 	local s = d.sounds[id]
 	if not s then
 		local a = Instance.new("Attachment")
 		a.WorldPosition = d.centre
 		a.Parent = workspace.Terrain
-		s = Kit.sound3D(a, Config.Sounds[id], volume, 60)
+		s = Kit.sound3D(a, Config.Sounds[id], volume, 46)
 		d.sounds[id] = s
 	end
 	s.Volume, s.TimePosition = volume, 0
@@ -56,7 +60,7 @@ function Kit.openDoor(id, secs, slam)
 	local ticket = d.ticket
 	if not d.open then
 		swing(d, true, slam and 0.18 or 0.55)
-		doorSound(d, "door", slam and 1.4 or 0.6)
+		doorSound(d, "door", slam and 0.6 or 0.2)
 	end
 	if secs then task.delay(secs, function() if d.ticket == ticket then Kit.closeDoor(id) end end) end
 end
@@ -65,7 +69,7 @@ function Kit.closeDoor(id, slam)
 	if not d or not d.open then return end
 	d.ticket += 1
 	swing(d, false, slam and 0.15 or 0.6)
-	doorSound(d, "door", slam and 1.6 or 0.4)
+	doorSound(d, "door", slam and 0.75 or 0.12)
 end
 function Kit.lockDoor(id, locked)
 	local d = doors[id]
@@ -97,9 +101,15 @@ for _, model in map.Doors:GetChildren() do
 			if not rootOf(player) then return end
 			if model:GetAttribute("Locked") then
 				remote:FireClient(player, "say", "", "It's locked.", 2)
-				doorSound(d, "creak", 0.4)
+				doorSound(d, "creak", 0.22)
 			elseif d.open then Kit.closeDoor(id)
-			else Kit.openDoor(id, 25) end
+			else
+				Kit.openDoor(id, 25)
+				local m = Kit.match
+				local info = m and m.players[player]
+				if info and Kit.noise then Kit.noise(m, d.centre, info.crouching and 12 or 28, player) end -- doors creak. (Crouch, and you ease it open)
+				if info and Kit.onDoor then Kit.onDoor(m, player, d.centre, id) end -- (GrandmaScares: is there anybody behind it?)
+			end
 		end))
 	end
 end
@@ -293,12 +303,13 @@ local function addHidingSpots(m, area)
 			local g = m.grandma
 			info.seen = (m.mode == "chase" or m.called == player) and g ~= nil and Kit.sawYou ~= nil and Kit.sawYou(m, player) and (g.root.Position - root.Position).Magnitude < 34
 			info.cupboard, info.hid = cupboard, true
-			info.hideUntil = os.clock() + m.rules.hide
+			local secs = m.rules.hide * (info.breath or 1)
+			info.hideUntil = os.clock() + secs
 			root.Anchored = true
 			local at = part.Position
 			player.Character:PivotTo(CFrame.lookAlong(at - V(0, 0.9, 0), part.CFrame.LookVector))
 			player:SetAttribute("HideKind", cupboard:GetAttribute("Kind"))
-			player:SetAttribute("Hiding", m.rules.hide)
+			player:SetAttribute("Hiding", secs)
 			remote:FireClient(player, "face", at + part.CFrame.LookVector * 20)
 		end)
 		table.insert(m.prompts, p)
@@ -312,7 +323,7 @@ local games = {}
 function Kit.checkCloset(m, player, secs)
 	local info = m.players[player]
 	if not info or not info.cupboard then return true end
-	local hard = m.modeName == "NIGHTMARE" and 3 or m.modeName == "HARD" and 2 or 1
+	local hard = m.modeName == "TORMENT" and 4 or m.modeName == "NIGHTMARE" and 3 or m.modeName == "HARD" and 2 or 1
 	local beats, t = {}, 1.6 -- a second and a half to get ready
 	while t < secs + 1.6 do
 		table.insert(beats, t)
@@ -334,7 +345,7 @@ function Kit.checkCloset(m, player, secs)
 		if now > beats[#beats] + window + 0.5 then break end
 	end
 	games[player] = nil
-	info.hideUntil = os.clock() + m.rules.hide
+	info.hideUntil = os.clock() + m.rules.hide * (info.breath or 1)
 	body:FireClient(player, "closetEnd", safe)
 	return safe
 end
@@ -396,7 +407,7 @@ local function shortcut(fromArea, from, toArea, to, action, object, allowed, sou
 		task.wait(0.6)
 		if rootOf(player) and m.players[player] then
 			Kit.moveTo(player, b.Position)
-			if Kit.noise then Kit.noise(m, b.Position, 45) end
+							if Kit.noise then Kit.noise(m, b.Position, 45, player) end
 		end
 		task.wait(0.2)
 		remote:FireClient(player, "fade", false)

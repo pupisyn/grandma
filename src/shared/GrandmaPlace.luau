@@ -80,6 +80,7 @@ function Place.areaAt(p)
 end
 function Place.roomName(p)
 	local _, r = Place.roomAt(p)
+	if r and r.key == "GH" and p.Y - Place.ORIGIN.Y > 15.5 then return "the balcony" end
 	if r then return r.name end
 	local a, q = Place.areaAt(p), p - Place.ORIGIN
 	if a == "yard" then

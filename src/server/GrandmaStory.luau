@@ -23,14 +23,9 @@ local LINES = { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 }, { 1, 4, 7 }, { 2, 5, 8 },
 local CENTRE -- under the great cage (the spot sub.Centre)
 local FLAT = Vector3.new(1, 0, 1)
 
-local ENDINGS = {
-	clean = { title = "Clean Escape", good = true, words = "Everyone's on the bus. Nobody looks back." },
-	sacrifice = { title = "The Sacrifice", good = true, words = "One of you held the lever. The rest of you got home." },
-	burn = { title = "Burn It Down", good = true, words = "The cage is ash. Somewhere, a girl of nineteen finally falls asleep." },
-	family = { title = "Join the Family", good = false, words = "Thirty-two. That's everybody. Eyes down." },
-	some = { title = "Not Everyone Got Out", good = true, words = "There are empty seats on the bus. She has the rest." },
-	caught = { title = "Caught", good = false, words = "A full house for Grandma." },
-}
+local ENDINGS = {} -- (what they're called and how you get them is in GrandmaConfig)
+for _, e in require(game:GetService("ReplicatedStorage"):WaitForChild("GrandmaConfig")).Endings do ENDINGS[e.key] = e end
+local LEVEL = { NORMAL = 1, HARD = 2, NIGHTMARE = 3, TORMENT = 4 }
 
 return function(Kit)
 	local Config, Data, map, hall, rng, remote = Kit.Config, Kit.Data, Kit.map, Kit.hall, Kit.rng, Kit.remote
@@ -69,7 +64,7 @@ return function(Kit)
 	local function boardPart() local p = hall:FindFirstChild("Props") return p and p:FindFirstChild("BingoScreen") end
 	local function board(text) local n = tonumber(text) map:SetAttribute("BingoNow", n or tostring(text)) end
 	local function boardAt(m) local b = boardPart() return b and b.Position or m.spots.GrandmaStart.Position end
-	local function lightning() map:SetAttribute("Lightning", (map:GetAttribute("Lightning") or 0) + 1) end
+	local function lightning() Kit.lightning("near") end
 	local function range(a, b) local t = {} for i = a, b do table.insert(t, i) end return t end
 
 	-- places to hide things. Each place is only used once per run, so it's different every time
@@ -225,20 +220,20 @@ return function(Kit)
 		}
 	end
 	local function fuseTask(m)
-		local hard = m.modeName == "NIGHTMARE" and 3 or (m.modeName == "HARD" and 2 or 1)
+		local hard = LEVEL[m.modeName] or 2
 		return {
-			show = { kind = "fusebox", title = "The fuse box", hint = "Fit the three fuses by size. Then drag the red switch down while the needle is in the green.", zone = ({ 36, 36, 18 })[hard], speed = ({ 1.5, 2.1, 2.2 })[hard] },
+			show = { kind = "fusebox", title = "The fuse box", hint = "Fit the three fuses by size. Then drag the red switch down while the needle is in the green.", zone = ({ 36, 36, 18, 13 })[hard], speed = ({ 1.5, 2.1, 2.2, 2.9 })[hard] },
 			check = function(a) return a == "on" end,
 		}
 	end
 	local function valveTask(m)
 		return {
-			show = { kind = "valve", title = "Shut the gas off", hint = "Grab the wheel and haul it round and round, the way the arrows go. Don't let go!", turns = m.modeName == "NORMAL" and 3 or 4 },
+			show = { kind = "valve", title = "Shut the gas off", hint = "Grab the wheel and haul it round and round, the way the arrows go. Don't let go!", turns = ({ 3, 4, 4, 6 })[LEVEL[m.modeName]] },
 			check = function(a) return a == "done" end,
 		}
 	end
 	local function wiresTask(m)
-		local n = m.modeName == "NORMAL" and 4 or 5
+		local n = m.modeName == "NORMAL" and 4 or 5 -- (that's all the plugs there are)
 		local left, right = range(1, n), range(1, n)
 		rng:Shuffle(left)
 		rng:Shuffle(right)
@@ -267,7 +262,7 @@ return function(Kit)
 	end
 	local function leverTask(m)
 		return {
-			show = { kind = "lever", title = "Steam lever", hint = m.startCount > 1 and "The marks have rubbed off. Heave the lever, ask whoever is at the attic dial what the needle says, then push the pin in to lock it." or "Heave it to the red number on the attic dial, then push the brass pin in to lock it.", notches = 7, at = m.lever, jumbled = m.startCount > 1 },
+			show = { kind = "lever", title = "Steam lever", hint = m.startCount > 1 and "The marks have rubbed off. Heave the lever, ask whoever is at the attic dial what the needle says, and stop at the number in the old film. Then push the pin in." or "Heave it to the number in the old film, then push the brass pin in to lock it.", notches = 7, at = m.lever, jumbled = m.startCount > 1 },
 			live = function(n)
 				m.lever = math.clamp(math.floor(n), 1, 7)
 				drawDial(m)
@@ -278,7 +273,7 @@ return function(Kit)
 	local function cageTask(m)
 		local shown, list = table.clone(m.balls), {}
 		rng:Shuffle(shown)
-		for i, b in shown do list[i] = { number = b.number, name = b.name, year = (m.modeName ~= "NIGHTMARE" or m.rightGrandma) and b.year or nil } end
+		for i, b in shown do list[i] = { number = b.number, name = b.name, year = (LEVEL[m.modeName] < 3 or m.rightGrandma) and b.year or nil } end
 		return {
 			show = { kind = "cage", title = "Load the cage", hint = "Line the balls up on the rail, first winner on the left. Then wind the handle.", balls = list },
 			check = function(a)
@@ -379,14 +374,15 @@ return function(Kit)
 		playAt(m, boardAt(m), Sounds.gavel, 1, 90)
 		tell(m, "say", "Grandma?", CALLS[info.number] .. ". Number " .. info.number .. ".", 4)
 		for other in m.players do
-			if other == player then remote:FireClient(other, "called", info.number, m.rules.visit + 5)
+			if other == player then remote:FireClient(other, "called", info.number, m.rules.visit + 3.4)
 			else remote:FireClient(other, "toast", "Number " .. info.number, "That's " .. player.DisplayName .. "!") end
 		end
-		task.wait(5) -- a head start
+		task.wait(3.4) -- a head start. Not much of one
 		local root = rootOf(player)
 		if not root or m.players[player] ~= info or not m.calling then return end
 		m.calledAt, m.calledUntil, m.called = root.Position, os.clock() + m.rules.visit, player
 	end
+	Kit.callPlayer = callPlayer
 	local function caller(m)
 		local last
 		task.wait(20)
@@ -395,6 +391,7 @@ return function(Kit)
 				local list = {}
 				for player, info in m.players do
 					if player ~= last and not (info.role == "Favourite" and rng:NextNumber() < 0.6) then table.insert(list, player) end
+					if info.debuffs and info.debuffs.Unlucky then table.insert(list, player) table.insert(list, player) end -- (it's always you)
 				end
 				if #list == 0 and last and m.players[last] and rng:NextNumber() < 0.7 then list = { last } end
 				if #list > 0 then
@@ -423,19 +420,192 @@ return function(Kit)
 		Folk.dancers(m)
 	end
 
+	-- a follow spot on whoever's on the stage, from the projection window. (There's nobody up there.) Gives back what to call to turn it off
+	local function limelight(m, who)
+		local function spot(at)
+			local p = Instance.new("Part")
+			p.Name, p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Transparency, p.Size, p.Position = "Limelight", true, false, false, false, 1, Vector3.one * 0.2, at
+			p.Parent = m.junk
+			return p
+		end
+		local lamp, from, to = spot(Kit.Place.ORIGIN + Vector3.new(0, 26, 72)), spot(Kit.Place.ORIGIN + Vector3.new(0, 20.8, 1)), spot(who.root.Position)
+		local l = Instance.new("SpotLight")
+		l.Face, l.Angle, l.Range, l.Brightness, l.Color, l.Shadows, l.Parent = Enum.NormalId.Front, 19, 60, 2.6, Color3.fromRGB(255, 238, 210), true, lamp
+		local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+		a0.Parent, a1.Parent = from, to
+		for i = 0, 4 do -- (five thin ones, so the edges are soft)
+			local b = Instance.new("Beam")
+			b.Attachment0, b.Attachment1, b.Width0, b.Width1, b.FaceCamera, b.Segments, b.LightEmission, b.LightInfluence = a0, a1, 0.5 * (1 - i * 0.18), 8 * (1 - i * 0.18), true, 1, 1, 0
+			b.Color, b.Transparency, b.Parent = ColorSequence.new(Color3.fromRGB(255, 236, 205)), NumberSequence.new(0.955, 0.982), from
+		end
+		task.spawn(function()
+			while lamp.Parent and who.model.Parent do
+				local at = who.root.Position + Vector3.new(0, 1, 0)
+				lamp.CFrame, to.Position = CFrame.lookAt(lamp.Position, at), at
+				task.wait(0.1)
+			end
+		end)
+		return function() lamp:Destroy() from:Destroy() to:Destroy() end
+	end
+	-- THE WAYS OUT NOBODY TELLS YOU ABOUT --------------------------------------
+	local function endWith(m, key) -- that's that, then
+		if m.ending or m.over then return end
+		m.ending, m.quit = key, true
+	end
+	-- don't go in at all: everybody back on the bus, for thirty-one seconds
+	local function changedYourMind(m)
+		local bus = m.spots["yard.Bus"]
+		local on, since, said = {}, nil, 0
+		local prompt = Kit.newPrompt(m, bus, "Get back on", "The bus", 1, function(player)
+			on[player] = true
+			if #Kit.free(m) > 1 then Kit.did(m, player, "got back on the bus") end
+		end, 11)
+		task.spawn(function()
+			while m.running and not m.knocked and not m.ending and anyoneLeft(m) do
+				task.wait(0.3)
+				local all = 0
+				local list = Kit.free(m)
+				for _, p in list do
+					if on[p] and (rootOf(p).Position - bus.Position).Magnitude > 17 then on[p] = nil end
+					if on[p] then all += 1 end
+				end
+				if all == 0 or all < #list then
+					if since then tell(m, "say", "Clive", "Make your minds up!", 3) end
+					since, said = nil, 0
+					continue
+				end
+				since = since or os.clock()
+				local t = os.clock() - since
+				if said == 0 then said = 1 tell(m, "say", "Clive", "Changed your minds? Hang on, then. I'm just finishing my sandwich.", 5)
+				elseif said == 1 and t > 15 then said = 2 tell(m, "say", "Clive", "You can still go in, you know. No? ...No. I wouldn't either.", 5)
+				elseif t > 31 then endWith(m, "early") end
+			end
+			prompt:Destroy()
+		end)
+	end
+	-- 3:07 in the morning. You COULD just do as you're told
+	local function backToSleep(m)
+		local bed, prompts, since = {}, {}, nil
+		local ends = os.clock() + 80
+		for i = 1, 4 do
+			prompts[i] = Kit.newPrompt(m, m.spots["Bed" .. i], "Go back to sleep", "Bed", 1.5, function(player)
+				local lie, r = m.spots["Lie" .. i], rootOf(player)
+				if not r or bed[player] then return end
+				for _, n in bed do if n == i then return end end
+				bed[player] = i
+				local look = lie.CFrame.LookVector * FLAT
+				look = look.Unit
+				r.Anchored = true
+				player.Character:PivotTo(CFrame.fromMatrix(lie.Position + Vector3.new(0, 0.55, 0), look:Cross(Vector3.yAxis), -look, -Vector3.yAxis))
+				m.players[player].safeUntil = os.clock() + 26
+				remote:FireClient(player, "say", "", "You shut your eyes tight. Everybody else had better do the same.", 5)
+				ends = math.max(ends, os.clock() + 24)
+			end, 7)
+		end
+		task.spawn(function()
+			while m.running and not m.ending and anyoneLeft(m) and os.clock() < ends do
+				task.wait(0.25)
+				local all, here = Kit.free(m), 0
+				for _, p in all do if bed[p] then here += 1 end end
+				since = #all > 0 and here >= #all and (since or os.clock()) or nil
+				if since and os.clock() - since > 7 then endWith(m, "sleep") end
+			end
+			for _, p in prompts do p:Destroy() end
+			if m.ending == "sleep" then return end
+			for p, i in bed do
+				local r = rootOf(p)
+				if r and m.players[p] then r.Anchored = false Kit.moveTo(p, m.spots["Bed" .. i].Position) remote:FireClient(p, "say", "", "It's no good. You can't sleep with everybody creeping about.", 4) end
+			end
+		end)
+	end
+	-- somebody to press E at, wherever you like
+	local function spotAt(m, x, y, z)
+		local p = Instance.new("Part")
+		p.Name, p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Transparency, p.Size, p.Position = "Here", true, false, false, false, 1, Vector3.one, Kit.Place.at(x, y, z)
+		p.Parent = m.junk
+		return p
+	end
+	-- her glasses, in two bits. Mend them, and she might see what she's done
+	local function brokenGlasses(m)
+		local got = 0
+		local function found(player)
+			got += 1
+			remote:FireClient(player, "read", "Half of her glasses", got == 1 and "One lens, cracked right across.\n\nThe other half must have gone flying. There's a pot of glue in the sewing room." or "That's both halves.\n\nThere's a pot of glue in the sewing room.")
+		end
+		Kit.placeItem(m, "glassL", Kit.Place.at(-60.5, -40.1, 23.4), { onFirst = found })
+		Kit.placeItem(m, "glassR", take(m, rng:NextNumber() < 0.5 and "cellar" or "attic", 1, true)[1], { onFirst = found })
+		local pot, have = spotAt(m, 92, 3.6, 128.4), {}
+		local put
+		put = Kit.newPrompt(m, pot, "Use the glue", "Sewing table", 0.5, function(player)
+			local used
+			for _, kind in { "glassL", "glassR" } do if not have[kind] and Kit.hasItem(player, kind) then Kit.useUp(player, kind) have[kind], used = true, true end end
+			if have.glassL and have.glassR then
+				put:Destroy()
+				local mend
+				mend = Kit.newPrompt(m, pot, "Mend her glasses", "Sewing table", 5, function(who)
+					mend:Destroy()
+					Kit.giveItem(who, "glasses")
+					Kit.countTask(m, who, true, { who })
+					tell(m, "toast", "Good as new", who.DisplayName .. " has mended Grandma's glasses.")
+					tell(m, "say", "Mr Whitlock (radio)", "You've WHAT? ...Then somebody's got to put them back on her. When she can't bite.", 6)
+				end, 8)
+			elseif used then remote:FireClient(player, "say", "", "That's one half stuck down. Now where's the other?", 4)
+			else remote:FireClient(player, "say", "", "Pins, buttons and a pot of glue. You could mend something, if you had it.", 4) end
+		end, 8)
+	end
+	-- whoever won the bingo has got a present waiting. (Don't)
+	local function firstPrize(m)
+		local who = m.bingoWinner
+		if not who then return end
+		local name = who.DisplayName
+		local box = Instance.new("Model")
+		box.Name = "FirstPrize"
+		local base = CFrame.new(Kit.Place.at(3.4, -44, 22))
+		local function bit(size, at, colour, material)
+			local p = Instance.new("Part")
+			p.Size, p.CFrame, p.Color, p.Material = size, base * at, colour, material or Enum.Material.SmoothPlastic
+			p.Anchored, p.CanCollide, p.CanQuery = true, false, false
+			p.Parent = box
+			return p
+		end
+		local PINK, GOLD = Color3.fromRGB(206, 92, 128), Color3.fromRGB(226, 186, 88)
+		local body = bit(Vector3.new(3, 2.2, 3), CFrame.new(0, 1.1, 0), PINK)
+		bit(Vector3.new(3.2, 0.5, 3.2), CFrame.new(0, 2.35, 0), PINK:Lerp(Color3.new(1, 1, 1), 0.15))
+		bit(Vector3.new(3.24, 2.64, 0.5), CFrame.new(0, 1.32, 0), GOLD, Enum.Material.Fabric)
+		bit(Vector3.new(0.5, 2.64, 3.24), CFrame.new(0, 1.32, 0), GOLD, Enum.Material.Fabric)
+		for _, s in { -1, 1 } do bit(Vector3.new(1.2, 0.3, 0.6), CFrame.new(s * 0.6, 2.9, 0) * CFrame.Angles(0, 0, s * 0.5), GOLD, Enum.Material.Fabric) end
+		local lamp = Instance.new("PointLight")
+		lamp.Color, lamp.Range, lamp.Brightness, lamp.Shadows, lamp.Parent = Color3.fromRGB(255, 190, 170), 7, 0.5, false, body
+		box.Parent = m.junk
+		Kit.newPrompt(m, body, "Read the tag", "A present", 0, function(player)
+			if player ~= who then remote:FireClient(player, "read", "A present", "To " .. name .. ".\n\nCONGRATULATIONS! You won the bingo.\n\nCome and collect your prize.\n\n(It isn't yours. Leave it alone.)") return end
+			remote:FireClient(player, "read", "A present", "To " .. name .. ".\n\nCONGRATULATIONS! You won the bingo.\n\nOpen it with everybody watching.\nLove, Grandma x")
+		end, 8)
+		local open = Kit.newPrompt(m, body, "Open your prize", "A present", 3, function(player)
+			if player ~= who then remote:FireClient(player, "say", "", "It isn't yours.", 2.5) return end
+			for _, p in Kit.free(m) do if (rootOf(p).Position - body.Position).Magnitude > 18 then remote:FireClient(player, "say", "", "Not yet. EVERYBODY has to be here to see.", 3.5) return end end
+			m.prizeFor = player
+			endWith(m, "winner")
+		end, 8)
+		open.KeyboardKeyCode, open.GamepadKeyCode, open.UIOffset = Enum.KeyCode.R, Enum.KeyCode.ButtonY, Vector2.new(0, 62)
+	end
+
 	local function act1(m)
 		local g, clues = m.grandma, m.clues
 		m.mode = "stare"
 		cast(m)
 		local brenda, whitlock, maureen = m.brenda, m.whitlock, m.maureen
 		if Kit.rideIn and not workspace:GetAttribute("GrandmaNoRide") then Kit.rideIn(m) end
+		Kit.time(18 * 60 + 31, 18 * 60 + 57, 11)
 		tell(m, "act", 1, "Bingo Night")
 		if not anyoneLeft(m) then return false end
 		tell(m, "music", "hall")
 		map:SetAttribute("Storm", true) -- it's chucking it down
 		-- the front door is shut. Knock
 		whitlock.put(m.spots.Welcome.Position, m.spots["yard.Knock"].Position)
+		changedYourMind(m)
 		if not job(m, { text = "Knock on the front door", names = { "yard.Knock" }, action = "Knock", object = "Front door", hold = 0.6, did = false, hint = "The front door is by" }) then return false end
+		m.knocked = true
 		for i = 1, 3 do playAt(m, m.spots["yard.Knock"].Position, Sounds.gavel, 0.9, 60) task.wait(0.35) end
 		task.wait(1.2)
 		unlock("FrontDoor", true)
@@ -519,17 +689,26 @@ return function(Kit)
 			end,
 		}) then return false end
 
+		-- there's still time before eyes down (GrandmaExplore)
 		m.mode = "stroll"
+		map:SetAttribute("Weird", 0.25) -- how wrong her smile can go: 0 to 1 (Client.GrandmaFaces)
+		if not Kit.lookRound(m) then return false end
+		map:SetAttribute("Weird", 0.45)
+		if m.band then m.band:Destroy() m.band = nil end
 		if not Kit.gather(m, { text = "Everybody sit down at a table", seated = function(_, seat) return seat:GetAttribute("Table") ~= nil end }) then return false end
 		m.mode = "stare"
 		Kit.grandmaGo(m, m.spots.CallerSpot.Position, m.spots.PlayerStart.Position, 9)
 		tell(m, "music", "bingo")
+		Kit.time(19 * 60, 20 * 60 + 55, 1.6) -- seven o'clock. Eyes down
+		playAt(m, m.spots.CallerSpot.Position, Sounds.gavel, 0.5, 120)
+		local lightsOff = limelight(m, g)
 		m.called_ = {}
 		map:SetAttribute("BingoCalled", "")
 		board("EYES DOWN")
 		say(m, "Grandma", "EYES DOWN, everybody! Click a number when I call it. Three in a row, shout BINGO!", 5.5)
 		local winner = bingo(m)
 		if not anyoneLeft(m) then return false end
+		m.bingoWinner = winner
 		if winner then
 			Data.add(winner, Config.Pay.bingo * m.rules.reward)
 			remote:FireClient(winner, "toast", "House!", "+" .. math.floor(Config.Pay.bingo * m.rules.reward) .. " Buttons")
@@ -540,6 +719,8 @@ return function(Kit)
 		say(m, "Dot", "THAT'S ME! I've won! I TOLD you I would!", 3.5)
 		say(m, "Grandma", "So you have, Dot. Come along with me. Your prize is downstairs.", 4.5)
 		tell(m, "music", "none")
+		lightsOff()
+		map:SetAttribute("Weird", 0.7)
 		if m.dot.natter then m.dot.natter:Destroy() end
 		local dot = m.dot.npc
 		if dot.seat then
@@ -600,7 +781,7 @@ return function(Kit)
 			-- back turned, humming
 			looking = false
 			tell(m, "say", "Grandma", "Hmm hm-hm... hmmm...", 2)
-			local ends = os.clock() + rng:NextNumber(2.2, 5.5)
+			local ends = os.clock() + rng:NextNumber(1.7, 4.8) - math.min(turns, 6) * 0.13
 			local function reached()
 				for player in m.players do
 					local r = rootOf(player)
@@ -614,7 +795,15 @@ return function(Kit)
 			-- a breath of warning, and then she turns
 			g.gasp:Play()
 			tell(m, "shake", 0.15, 0.4)
-			task.wait(turns >= 5 and 0.45 or 0.7)
+			if turns > 2 and rng:NextNumber() < 0.28 then -- she only half turns. Then she hums again
+				g.model:SetAttribute("LookAt", (next(m.players) or {}).UserId)
+				task.wait(0.5)
+				g.model:SetAttribute("LookAt", nil)
+				tell(m, "say", "Grandma", "Hmm hm-hm... I heard a floorboard...", 1.8)
+				task.wait(rng:NextNumber(0.7, 1.5))
+				g.gasp:Play()
+			end
+			task.wait(turns >= 5 and 0.4 or turns >= 3 and 0.5 or 0.62)
 			if turns == 3 then -- she's nearer than she was
 				gran = gran + (start - gran).Unit * 7
 				g.put(gran, away)
@@ -629,6 +818,7 @@ return function(Kit)
 				g.put(gran, start)
 				if turns >= 4 then g.model:SetAttribute("LookAt", someone and someone.UserId) g.neck(0.15, 22) end
 			end
+			g.model:SetAttribute("Face", turns >= 4 and "wrong" or "tight") -- (GrandmaFaces)
 			playAt(m, gran, Sounds.creak, 1, 70)
 			looking = true
 			local was = {}
@@ -654,6 +844,7 @@ return function(Kit)
 				end
 			end
 			g.model:SetAttribute("LookAt", nil)
+			g.model:SetAttribute("Face", nil)
 			g.neck(0, 0)
 			g.put(gran, away)
 		end
@@ -673,6 +864,7 @@ return function(Kit)
 	end
 
 	local function brushTeeth(m)
+		Kit.time(22 * 60 + 40, 22 * 60 + 58)
 		unlock("CloakToilets")
 		Kit.setRoomLights("LO", true)
 		Kit.setRoomLights("GE", true)
@@ -681,9 +873,12 @@ return function(Kit)
 		m.grandma.put(m.spots.Welcome.Position, m.spots.PlayerStart.Position)
 		return job(m, { text = "Brush your teeth", names = { "Basin1", "Basin2", "Basin3", "Basin4" }, action = "Brush teeth", object = "Basin", each = true, did = "brushed their teeth", hint = "The basins are in",
 			task = function() return teethTask(m) end, onDone = function(_, player)
-				remote:FireClient(player, "shake", 0.7, 0.8)
-				remote:FireClient(player, "stinger")
 				remote:FireClient(player, "say", "Grandma?", "Good. Nice. Clean. Teeth.", 3)
+				if Kit.standBehind(m, m.grandma, player, 5) then Kit.frightRemote:FireClient(player, "behind", m.grandma.model, nil, true)
+				else
+					remote:FireClient(player, "shake", 0.7, 0.8)
+					remote:FireClient(player, "stinger")
+				end
 			end })
 	end
 
@@ -775,27 +970,20 @@ return function(Kit)
 		Kit.dropLine(m, line)
 		if not anyoneLeft(m) then return false end
 		tell(m, "music", "none")
-		say(m, "Grandma", "Hmm hm-hm... one for sorrow... two for tea...", 5)
 		Kit.setRoomLights("NU", false)
-		local watched = next(inBed)
-		if watched then -- her head comes round, and the rest of her doesn't
-			local r = rootOf(watched)
-			g.model:SetAttribute("LookAt", watched.UserId)
-			g.model:SetAttribute("FullTurn", true)
-			if r then candle.Position = spot.Position + ((r.Position - spot.Position) * FLAT).Unit * 3.4 + Vector3.new(0, 4.6, 0) end
-			task.wait(1.6)
-		end
-		say(m, "Grandma", "...thirty for supper. Thirty-one... for me.", 4.5)
-		tell(m, "fade", true)
-		task.wait(2)
+		Kit.film(m, "bedtime", { gran = g.model, spot = spot }, 25)
+		if not anyoneLeft(m) then return false end
 		-- 3:07
 		candle:Destroy()
+		g.model:SetAttribute("Face", nil)
 		g.model:SetAttribute("LookAt", nil)
 		g.model:SetAttribute("FullTurn", nil)
 		g.sit(nil)
 		g.put(m.spots.Patrol7.Position)
 		seat:Destroy()
+		Kit.time(3 * 60 + 7, 3 * 60 + 29, 30)
 		map:SetAttribute("Night", true)
+		map:SetAttribute("Weird", 1)
 		Kit.lockDoor("OfficeNursery", false)
 		Kit.openDoor("OfficeNursery")
 		for player, i in inBed do
@@ -820,47 +1008,63 @@ return function(Kit)
 		return true
 	end
 
+	------------------------------------------------------------ THE LAST COACH: it's full
+	local function lastCoach(m)
+		tell(m, "fade", true)
+		task.wait(0.7)
+		local coach, g, w = Kit.coachHere(true), m.grandma, m.whitlock
+		local runners = Folk.allAboard(m, coach)
+		local clive = Folk.standing(m, "Clive", m.spots["yard.GoneHome"].Position, coach.DoorSpot.Position)
+		clive.sit(coach.Driver)
+		clive.model:SetAttribute("OnCoach", true)
+		clive.model:SetAttribute("SitStyle", "paper")
+		if w then w.put(m.spots["yard.Knock"].Position + Vector3.new(-40, 0, -30), coach.DoorSpot.Position) end
+		Kit.stopWalking(g)
+		g.put(m.spots.GrandmaCorner.Position)
+		Kit.lockDoor("FrontDoor", false)
+		Kit.openDoor("FrontDoor")
+		Kit.ready(m, coach.DoorSpot.Position, 2.5)
+		tell(m, "music", "none")
+		Kit.film(m, "coach", { coach = coach, clive = clive.model, whitlock = w and w.model, gran = g.model, runners = runners }, 83, {
+			{ 0.4, function() tell(m, "fade", false) end },
+			{ 45, function() Kit.closeDoor("FrontDoor") g.put(m.spots.WayOut.Position + Vector3.new(0, 0, -3.4), m.spots["yard.GoneHome"].Position) end },
+			{ 66.6, function() Kit.openDoor("FrontDoor") end }, -- (nobody's touched it)
+		})
+		tell(m, "fade", false)
+		m.whitlock = nil
+		if w then w.model:Destroy() end
+		Folk.coachGone(m)
+		Kit.coachHere(false)
+		g.put(m.spots.FootGran.Position, m.spots.FootStart.Position)
+		if not anyoneLeft(m) then return false end
+		-- and you're inside, and it's shut behind you
+		moveEveryone(m, "GatherFoyer", m.spots.PlayerStart.Position + Vector3.new(0, 0, 40))
+		Kit.closeDoor("FrontDoor", true)
+		Kit.lockDoor("FrontDoor", true)
+		tell(m, "music", "uneasy")
+		task.wait(1)
+		return true
+	end
+
 	local function stayTheNight(m)
 		tell(m, "music", "uneasy")
 		m.mode = "stare"
 		task.wait(2)
 		lightning()
 		tell(m, "shake", 0.9, 1.4)
-		playAt(m, boardAt(m), Sounds.thunder, 2, 300)
 		task.wait(0.5)
 		map:SetAttribute("BingoNow", "")
+		Kit.time(21 * 60 + 31, 21 * 60 + 50)
 		Kit.setLights("house", false)
 		tell(m, "stinger")
 		for player in m.players do Kit.standUp(player) end
-		if m.whitlock then m.whitlock.put(m.spots.GatherFoyer.Position + Vector3.new(7, 0, 6), m.spots.PlayerStart.Position) end
-		tell(m, "say", "Brenda", "Ooh! That's the lights! Coats on, everybody. We're off HOME!", 4)
-		Folk.goHome(m)
-		if not anyoneLeft(m) then return false end
-		if m.whitlock then
-			Kit.talkAll(m, m.whitlock, "Mr Whitlock", {
-				{ "Bad news, troopers. Road's flooding. And your bus... your bus has GONE.", "scared" },
-				{ "There isn't another till morning. I can't take you. I'm not... allowed.", "whisper" },
-				{ "Keep your heads down. Don't win ANYTHING.", "scared" },
-			})
-			local w = m.whitlock
-			m.whitlock = nil
-			task.spawn(function()
-				Kit.walkTo(w, m.spots.WayOut.Position, 9)
-				Kit.walkTo(w, m.spots["yard.GoneHome"].Position, 9)
-				w.model:Destroy()
-			end)
-		end
-		task.wait(3)
-		Kit.closeDoor("FrontDoor", true)
-		Kit.lockDoor("FrontDoor", true)
+		tell(m, "say", "Brenda", "Ooh! That's the lights! Coats on, everybody. The coach is here. We're off HOME!", 4)
+		if not lastCoach(m) then return false end
+		map:SetAttribute("Weird", 0.9)
 		Kit.shakeAt(m, m.spots.WayOut.Position, 0.7, 120)
 		playAt(m, m.spots.WayOut.Position, Sounds.door, 2, 200)
 		task.wait(1.5)
 		Kit.grandmaGo(m, m.spots.FootGran.Position, m.spots.FootStart.Position, 8)
-		Kit.talkAll(m, m.grandma, "Grandma", {
-			{ "Well! Just us, then.", "happy" },
-			{ "Then you'll be stopping the night at Grandma's. Won't that be NICE?", "wrong" },
-		})
 		if not footsteps(m) then return false end
 		if not brushTeeth(m) then return false end
 		return bedtime(m)
@@ -874,6 +1078,10 @@ return function(Kit)
 		m.torches = true
 		Kit.giveTorches(m)
 		placeSecrets(m)
+		local bits = take(m, "house", ({ 6, 5, 4, 2 })[LEVEL[m.modeName]], true)
+		for _, area in { "attic", "yard" } do for _, at in take(m, area, 1, true) do table.insert(bits, at) end end
+		Kit.scatter(m, bits)
+		task.spawn(Kit.layTraps, m, { house = true, attic = true })
 		Kit.newPrompt(m, m.spots.Chart, "Read", "Caller's chart", 0, function(player)
 			local list = {}
 			for i = 1, 9 do table.insert(list, i .. "   " .. CALLS[i]) end
@@ -903,18 +1111,21 @@ return function(Kit)
 
 	local function act2(m)
 		local rules = m.rules
+		if workspace:GetAttribute("GrandmaNight") then Kit.time(3 * 60 + 7, 3 * 60 + 29, 30) end
 		tell(m, "act", 2, "Stay the Night")
 		if not workspace:GetAttribute("GrandmaNight") then
 			if not stayTheNight(m) then return false end
 		end
 		if not anyoneLeft(m) then return false end
 		map:SetAttribute("Night", true)
+		map:SetAttribute("Weird", 1)
 		tell(m, "music", "uneasy")
 		m.mode = "stare"
 		m.blackout = true
 		Kit.setLights("house", false)
 		openUp(m)
 		placeInhaler(m)
+		if not workspace:GetAttribute("GrandmaNight") or not RunService:IsStudio() then backToSleep(m) end
 		say(m, "Mr Whitlock (radio)", "Psst! It's Whitlock, on the radio. I never got past the gate. Listen. There are three spare fuses about.", 7)
 		say(m, "Mr Whitlock (radio)", "Find a torch, get them in the fuse box in the store room. And stay OUT of her way.", 5.5)
 		m.mode = "stroll"
@@ -922,21 +1133,36 @@ return function(Kit)
 		m.mode = "stroll"
 		for _, at in take(m, "house", 3) do Kit.placeItem(m, "fuse", at, { name = "Spare fuse", required = true }) end
 		if not job(m, { text = "Carry three fuses to the fuse box", names = { "FuseBox" }, times = 3, need = "fuse", action = "Put in fuse", object = "Fuse box", hint = "The fuse box is in" }) then return false end
-		if not job(m, { text = "Fix the fuse box", names = { "FuseBox" }, action = "Fix", object = "Fuse box", task = function() return fuseTask(m) end, hint = "The fuse box is in" }) then return false end
+		local fixer
+		if not job(m, { text = "Fix the fuse box", names = { "FuseBox" }, action = "Fix", object = "Fuse box", task = function() return fuseTask(m) end, hint = "The fuse box is in", onDone = function(_, player) fixer = player end }) then return false end
 		m.blackout = false
+		-- the lights come on, and guess who's been standing there
+		m.scripted = true
+		Kit.stopWalking(m.grandma)
+		task.wait(0.9)
+		m.grandma.neck(0.1, 9)
+		if fixer and Kit.standBehind(m, m.grandma, fixer, 5.6) then Kit.frightRemote:FireClient(fixer, "behind", m.grandma.model, nil, true) end
 		Kit.setLights("house", true)
 		playAt(m, m.spots.FuseBox.Position, Sounds.gavel, 1, 90)
-		task.wait(1.5)
-		m.grandma.neck(0.1, 9)
+		task.wait(1)
 		say(m, "Grandma?", "There we are. Now, where did I get to? Oh yes. NUMBERS.", 4.5)
+		m.scripted = false
 		say(m, "Mr Whitlock (radio)", "Whitlock again. When she calls a number, that person goes missing.", 7)
 		say(m, "Mr Whitlock (radio)", "So if she calls YOURS, get in a wardrobe and don't breathe.", 5)
 		m.calling = true
 		task.spawn(caller, m)
 		unlock("CellarDoor")
 
+		-- how the steam door is set: worked out now, because the number it needs is in the old film upstairs
+		m.leverMap = range(1, 7)
+		if m.startCount > 1 then rng:Shuffle(m.leverMap) end
+		m.lever = rng:NextInteger(1, 7)
+		repeat m.dialTarget = rng:NextInteger(1, 7) until m.dialTarget ~= m.leverMap[m.lever]
+		drawDial(m)
+
 		local places = { "1st", "2nd", "3rd", "4th" }
 		if not together(m, {
+			function() Kit.oldFilm(m) end, -- (GrandmaExplore)
 			function() -- the notes, the code, and Grandma's room
 				local digits, boxes = Kit.pickFrom(range(1, 9), rules.notes), {}
 				m.code = table.concat(digits)
@@ -985,14 +1211,9 @@ return function(Kit)
 		}) then return false end
 
 		-- one reads the dial, one works the lever
-		m.leverMap = range(1, 7)
-		if m.startCount > 1 then rng:Shuffle(m.leverMap) end
-		m.lever = rng:NextInteger(1, 7)
-		repeat m.dialTarget = rng:NextInteger(1, 7) until m.dialTarget ~= m.leverMap[m.lever]
-		drawDial(m)
 		Kit.goal(m.spots["attic.Dial"], "use", "Steam dial")
 		local dial = Kit.newPrompt(m, m.spots["attic.Dial"], "Read", "Steam dial", 0, function(player)
-			remote:FireClient(player, "say", "", "The needle says " .. m.leverMap[m.lever] .. ". It should say " .. m.dialTarget .. ".", 5)
+			remote:FireClient(player, "say", "", "The needle says " .. m.leverMap[m.lever] .. ". The mark it should point at has worn away." .. (m.filmSeen and " (The film said " .. m.dialTarget .. ".)" or ""), 6)
 		end, 9)
 		tell(m, "say", "Mr Whitlock (radio)", "That door runs on steam. One of you read the dial in the attic. One of you work the lever in the shed.", 7)
 		if not job(m, { text = "Set the shed lever to match the attic dial", names = { "yard.Lever" }, action = "Use", object = "Steam lever", task = function() return leverTask(m) end, hint = "Read the dial in the attic first. The lever's in" }) then return false end
@@ -1065,7 +1286,7 @@ return function(Kit)
 			local lamp, beam = Instance.new("Part"), Instance.new("SpotLight")
 			lamp.Anchored, lamp.CanCollide, lamp.CanQuery, lamp.Transparency, lamp.Size = true, false, false, 1, Vector3.one
 			lamp.CFrame = CFrame.lookAt(pos + Vector3.new(0, 12, -13), pos + Vector3.new(0, 4.6, 0))
-			beam.Face, beam.Angle, beam.Range, beam.Brightness, beam.Color, beam.Shadows = Enum.NormalId.Front, 34, 32, 3.4, Color3.fromRGB(255, 226, 184), true
+			beam.Face, beam.Angle, beam.Range, beam.Brightness, beam.Color, beam.Shadows = Enum.NormalId.Front, 34, 32, 2, Color3.fromRGB(255, 226, 184), true
 			beam.Parent, lamp.Parent = lamp, m.junk
 			table.insert(props, card) table.insert(props, lamp)
 			pair[i] = who
@@ -1144,34 +1365,33 @@ return function(Kit)
 		moveEveryone(m, "sub.Start", CENTRE)
 		tell(m, "music", "cellar")
 		task.wait(1)
+		Kit.time(3 * 60 + 31, 3 * 60 + 59, 24)
 		tell(m, "act", 3, "Nobody Went Home")
+		task.wait(1)
+		-- THE FILM: there they all are... she stops pretending... and she breaks her own glasses (GrandmaFilms, "feast")
+		local sweet = m.grandma
+		local host = sweet.root.Position
+		local thing = Kit.newGrandma(m.junk, m.clues, true)
+		thing.model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+		thing.put(host - Vector3.new(0, 45, 0))
+		Kit.ready(m, host, 2.5)
+		local glasses = thing.model:FindFirstChild("Glasses")
+		Kit.film(m, "feast", { gran = sweet.model, thing = thing.model, glasses = glasses and glasses.Color }, 52, { { 0.4, function() tell(m, "fade", false) end } })
 		tell(m, "fade", false)
-		task.wait(4)
-		say(m, "Grandma", "There you all are! Look who couldn't get past the gate! They're ALL stopping for stew.", 5.5)
-		say(m, "Grandma?", "Thirty-one chairs. Thirty-one lovely guests. And one still empty.", 5.5)
-		m.grandma.neck(0.3, 16)
-		say(m, "Grandma?", "I've been so hungry, dears. Since nineteen thirty-one.", 4.5)
+		sweet.model:Destroy()
+		m.grandma = thing
+		thing.put(m.spots["sub.Patrol3"].Position + Vector3.new(0, 0, -24), CENTRE)
+		thing.blind()
+		m.blind = true -- from now on she can only HEAR you (GrandmaBrain)
 		if not anyoneLeft(m) then return false end
-		do -- everybody watches this
-			local at = m.grandma.root.Position
-			tell(m, "watch", at + Vector3.new(21, 5.4, 0), at + Vector3.new(0, 0.8, 0), at + Vector3.new(14, 2.4, 0), at + Vector3.new(0, 2.4, 0), 6.2, 48) -- down the length of the table
-			local lamp, light = Instance.new("Part"), Instance.new("SpotLight") -- light her from the front, the fire's behind her
-			lamp.Anchored, lamp.CanCollide, lamp.CanQuery, lamp.CanTouch, lamp.Transparency, lamp.Size = true, false, false, false, 1, Vector3.one
-			lamp.CFrame = CFrame.lookAt(at + Vector3.new(10, 6, 4), at + Vector3.new(0, 1.5, 0))
-			light.Face, light.Angle, light.Range, light.Brightness, light.Color, light.Shadows = Enum.NormalId.Front, 60, 26, 1.3, Color3.fromRGB(255, 196, 150), false
-			light.Parent, lamp.Parent = lamp, m.junk
-			task.delay(7, lamp.Destroy, lamp)
-			task.wait(0.9)
-		end
-		Kit.transform(m)
-		tell(m, "stinger")
-		tell(m, "shake", 1, 2)
+		task.spawn(Kit.layTraps, m, { sub = true, cellar = true }, 0.5)
+		brokenGlasses(m)
+		firstPrize(m)
 		for area in Kit.AREAS do if area ~= "yard" then Kit.setLights(area, false) end end
 		Kit.setBoards("FrontLock", true)
 		tell(m, "music", "dark")
-		task.spawn(say, m, "The Thing", "EYES DOWN.", 3)
-		for _, info in m.players do info.safeUntil = os.clock() + 8 end
-		m.pauseUntil = os.clock() + 5
+		for _, info in m.players do info.safeUntil = os.clock() + 9 end
+		m.pauseUntil = os.clock() + 6
 		m.mode = "chase"
 		Kit.newPrompt(m, m.spots["sub.Chair32"], "Sit down", "The empty chair", 1.6, function(player) sitDown(m, player) end)
 		bringRegulars(m)
@@ -1179,7 +1399,11 @@ return function(Kit)
 			local at = m.spots["sub.Patrol" .. i].Position
 			task.spawn(Kit.layYarn, m, at + Vector3.new(rng:NextNumber(-3, 3), 0, rng:NextNumber(-2, 2)), 900)
 		end
-		task.delay(9, function()
+		task.delay(1.5, function() tell(m, "read", "SHE CAN'T SEE YOU", "She can HEAR you. Watch the needle.\n\nCrouch and she won't know you're there. Walk if you must. Run, and she'll come running.\n\nIf she's right on top of you: stand still.") end)
+		task.delay(2, function()
+			if not m.running or m.over then return end
+			say(m, "Mr Whitlock (radio)", "She's smashed her own glasses! She can't see a thing! But she can hear a pin drop. Don't. Make. A SOUND.", 7)
+			task.wait(2)
 			if not m.running or m.over then return end
 			say(m, "Mr Whitlock (radio)", "The front door's boarded up! Listen. That big cage came down on her once before.", 6)
 			say(m, "Mr Whitlock (radio)", "It needs the winners' balls. And shut off the gas in the cellar, before that stew's ready!", 6.5)
@@ -1204,7 +1428,7 @@ return function(Kit)
 				for i, at in places do
 					Kit.placeItem(m, "ball", at, { data = m.balls[i], required = true, name = "Winner's ball", onFirst = function(player)
 						local b = m.balls[i]
-						boxes[i] = { m.modeName == "NIGHTMARE" and b.name or tostring(b.year), tostring(b.number) }
+						boxes[i] = { LEVEL[m.modeName] >= 3 and b.name or tostring(b.year), tostring(b.number) }
 						tell(m, "boxes", boxes)
 						Kit.note(m, "Winner's ball " .. b.number, "Scratched on it: " .. b.name .. ", " .. b.year .. ".", player)
 					end })
@@ -1223,7 +1447,7 @@ return function(Kit)
 							c.Name, c.Anchored, c.CanCollide, c.CanQuery, c.Size, c.Color, c.Material = "RackCard", true, false, false, Vector3.new(0.95, 0.5, 0.05), Color3.fromRGB(240, 230, 204), Enum.Material.Cardboard
 							c.CFrame = CFrame.lookAlong(spot + Vector3.new(0, -0.1, face * 0.8), Vector3.new(0, 0.4, face))
 							sg.Face, sg.SizingMode, sg.PixelsPerStud, sg.LightInfluence = Enum.NormalId.Front, Enum.SurfaceGuiSizingMode.PixelsPerStud, 90, 0.4
-							n.Size, n.BackgroundTransparency, n.Text, n.TextScaled, n.TextColor3, n.FontFace = UDim2.fromScale(1, 1), 1, (b.year and m.modeName ~= "NIGHTMARE") and tostring(b.year) or tostring(b.name), true, Color3.fromRGB(120, 26, 24), Font.fromEnum(Enum.Font.SpecialElite)
+							n.Size, n.BackgroundTransparency, n.Text, n.TextScaled, n.TextColor3, n.FontFace = UDim2.fromScale(1, 1), 1, (b.year and LEVEL[m.modeName] < 3) and tostring(b.year) or tostring(b.name), true, Color3.fromRGB(120, 26, 24), Font.fromEnum(Enum.Font.SpecialElite)
 							n.Parent, sg.Parent, c.Parent = sg, c, m.junk
 						end
 						return true
@@ -1249,21 +1473,43 @@ return function(Kit)
 	end
 
 	------------------------------------------------------------ ACT 4: FINAL ROUND
-	local function dropCage(m)
-		tell(m, "shake", 1, 1.5)
-		local cage = sub.Props.GreatCage
-		local up = cage:GetPivot()
-		local down = cage:GetAttribute("Down") or up
-		m.cageUp = up
-		playAt(m, CENTRE, Sounds.door, 2, 160)
-		for i = 1, 8 do
-			cage:PivotTo(up:Lerp(down, (i / 8) ^ 2))
-			task.wait(0.03)
+	-- the gong that calls everybody to dinner. It calls HER, anyway
+	local function dinnerGong(m)
+		local stand = Instance.new("Model")
+		stand.Name = "DinnerGong"
+		local base = CFrame.lookAt(CENTRE + Vector3.new(0, 0, 9), CENTRE)
+		local function bit(size, cf, colour, material, shape)
+			local p = Instance.new("Part")
+			p.Size, p.CFrame, p.Color, p.Material = size, base * cf, colour, material
+			if shape then p.Shape = shape end
+			p.Anchored, p.CanCollide, p.CanQuery = true, false, false
+			p.Parent = stand
+			return p
 		end
-		playAt(m, CENTRE, Sounds.gavel, 2, 200)
+		local WOOD, BRASS = Color3.fromRGB(62, 34, 24), Color3.fromRGB(176, 124, 52)
+		for _, x in { -2.3, 2.3 } do
+			bit(Vector3.new(0.4, 6.2, 0.4), CFrame.new(x, 3.1, 0), WOOD, Enum.Material.Wood)
+			bit(Vector3.new(0.5, 0.35, 2.4), CFrame.new(x, 0.18, 0), WOOD, Enum.Material.Wood)
+			bit(Vector3.new(0.06, 1, 0.06), CFrame.new(x * 0.42, 5.5, 0), Color3.fromRGB(150, 30, 34), Enum.Material.Fabric)
+		end
+		bit(Vector3.new(5.4, 0.45, 0.45), CFrame.new(0, 6.1, 0), WOOD, Enum.Material.Wood)
+		local disc = bit(Vector3.new(0.22, 3.8, 3.8), CFrame.new(0, 3.5, 0) * CFrame.Angles(0, math.pi / 2, 0), BRASS, Enum.Material.Metal, Enum.PartType.Cylinder)
+		local boss = bit(Vector3.new(0.5, 1.2, 1.2), CFrame.new(0, 3.5, 0) * CFrame.Angles(0, math.pi / 2, 0), BRASS:Lerp(Color3.new(1, 1, 1), 0.18), Enum.Material.Metal, Enum.PartType.Cylinder)
+		stand.Parent = m.junk
+		local homes = { [disc] = disc.CFrame, [boss] = boss.CFrame }
+		return disc, function() -- (it swings)
+			local top, t0 = base * CFrame.new(0, 6, 0), os.clock()
+			while disc.Parent and os.clock() - t0 < 4 do
+				local t = os.clock() - t0
+				local swing = top * CFrame.Angles(math.sin(t * 6.5) * 0.24 * (1 - t / 4), 0, 0) * top:Inverse()
+				for p, home in homes do p.CFrame = swing * home end
+				task.wait(0.05)
+			end
+		end
 	end
 	local function act4(m)
 		local rules = m.rules
+		Kit.time(4 * 60, 4 * 60 + 30, 12)
 		tell(m, "act", 4, "Final Round")
 		tell(m, "music", "dark")
 		for _, info in m.players do info.safeUntil = os.clock() + 7 end
@@ -1274,21 +1520,36 @@ return function(Kit)
 		m.reviveAt = "cellar.Start"
 		tell(m, "boxes", nil)
 		tell(m, "say", "", "The cage groans above you. It's ready.", 4)
-		m.alert, m.eager = CENTRE, true -- from now on she comes to you
+		-- she can't see where the cage is... but nor can she see where YOU are. You'll have to call her
+		m.eager = m.modeName == "TORMENT"
+		local gong, swing = dinnerGong(m)
+		local nextGong = 0
+		Kit.goal(gong, "use", "Dinner gong")
+		local banger = Kit.newPrompt(m, gong, "Bang the gong", "Dinner gong", 0.5, function(player)
+			if os.clock() < nextGong or m.trapped then return end
+			nextGong, m.gongUntil = os.clock() + 7, os.clock() + 14
+			task.spawn(swing)
+			playAt(m, gong.Position, Sounds.gong, 2, 400)
+			tell(m, "shake", 0.3, 1)
+			Kit.noise(m, CENTRE, 500, player)
+			tell(m, "say", "", "SHE HEARD THAT. Get to the lever. Quietly!", 4)
+		end, 8)
 
-		local line = Kit.addLine(m, "Get Grandma under the cage, then pull the lever", 1)
+		local line = Kit.addLine(m, "Bang the dinner gong. When she's under the cage, pull the lever", 1)
 		local lever = Kit.newPrompt(m, m.spots["sub.CageLever"], "Pull", "Cage lever", 0.25, function()
 			if m.trapped then return end
 			local at = m.grandma.root.Position
-			if Kit.areaAt(at) == "sub" and ((at - CENTRE) * FLAT).Magnitude < (m.startCount == 1 and 13.5 or 10) then m.trapped = true -- (on your own it's a bit more forgiving)
+			if Kit.areaAt(at) == "sub" and ((at - CENTRE) * FLAT).Magnitude < (m.modeName == "TORMENT" and 7 or m.startCount == 1 and 13.5 or 10) then m.trapped = true -- (on your own it's a bit more forgiving)
 			else
 				playAt(m, m.spots["sub.CageLever"].Position, Sounds.gavel, 1.4, 120)
-				tell(m, "say", "", "Not yet. She has to be right under it.", 2.5)
-				m.alert = CENTRE
+				tell(m, "say", "", "Not yet. She has to be right under it. Bang the gong!", 2.5)
+				Kit.noise(m, m.spots["sub.CageLever"].Position, 60) -- (and that wasn't exactly quiet)
 			end
 		end, 9)
 		while not m.trapped and anyoneLeft(m) do task.wait(0.1) end
 		lever:Destroy()
+		banger:Destroy()
+		Kit.ungoal(gong)
 		Kit.dropLine(m, line)
 		if not anyoneLeft(m) then return false end
 
@@ -1298,12 +1559,15 @@ return function(Kit)
 		tell(m, "hunting", nil)
 		Kit.stopWalking(g)
 		g.put(CENTRE, m.spots["sub.CageLever"].Position)
-		tell(m, "watch", CENTRE + Vector3.new(-14.5, 5.6, -14.5), CENTRE + Vector3.new(0, 12, 0), CENTRE + Vector3.new(-11.6, 4, -12.6), CENTRE + Vector3.new(0, 4.6, 0), 3.4, 58)
-		task.wait(0.8)
-		dropCage(m)
+		local cage = sub.Props.GreatCage
+		m.cageUp = cage:GetPivot()
+		local down = cage:GetAttribute("Down") or m.cageUp
+		g.model:SetAttribute("Ceil", nil)
+		Kit.film(m, "caged", { thing = g.model, cage = cage, down = down }, 13)
+		cage:PivotTo(down)
 		g.put(CENTRE, m.spots["sub.CageLever"].Position)
-		g.roar:Play()
-		task.spawn(function() while m.running and m.mode == "idle" do g.once("transform", 1.3) task.wait(4) end end)
+		g.model:SetAttribute("State", "sniff")
+		for _, info in m.players do info.safeUntil = os.clock() + 4 end
 		for _, r in m.regulars do r.model:Destroy() end
 		m.regulars = {}
 		tell(m, "stinger")
@@ -1337,6 +1601,26 @@ return function(Kit)
 			end, 9)
 			lock.KeyboardKeyCode, lock.GamepadKeyCode, lock.UIOffset = Enum.KeyCode.R, Enum.KeyCode.ButtonY, Vector2.new(0, 62)
 		end
+		local bars = spotAt(m, -26, -41, 39)
+		local give
+		give = Kit.newPrompt(m, bars, "Put her glasses back on her", "Grandma", 2.5, function(player)
+			if m.burned or m.mended then return end
+			if not Kit.useUp(player, "glasses") then remote:FireClient(player, "say", "", "She's feeling about on the floor for something. She can't find it.", 4) return end
+			m.mended, m.holder = true, nil
+			give:Destroy()
+			if hold.Parent then hold:Destroy() end
+			tell(m, "stinger")
+			local thing = m.grandma
+			Kit.stopWalking(thing)
+			local sweet = Kit.newGrandma(m.junk, m.clues)
+			sweet.put(CENTRE, bars.Position)
+			sweet.model:SetAttribute("Face", "kind")
+			thing.model:Destroy()
+			m.grandma = sweet
+			tell(m, "music", "sad")
+			tell(m, "say", "Grandma", "Oh... there you are. I can SEE you. Look at the state of you. What have I DONE?", 6)
+			task.delay(6.5, function() if m.running and not m.over then tell(m, "say", "Grandma", "Go on. OUT, the lot of you. It's all coming down. I'll see to things here.", 5) end end)
+		end, 9)
 		if m.pages >= 5 and m.items.matches and m.items.petrol then
 			Kit.newPrompt(m, m.spots["sub.Cage"], "Burn it", "The great cage", 2, function(_, prompt)
 				m.burned, m.holder = true, nil
@@ -1384,7 +1668,7 @@ return function(Kit)
 			line.text, line.done, line.need = "GET OUT!  " .. math.max(0, math.ceil(ends - now)) .. "s", out, math.max(1, out + inside)
 			Kit.showJobs(m)
 			if now > ends or (inside == 0 and not waiting) or (inside == 0 and out == 0) then break end
-			if not m.holder and not m.locked and not m.burned and not m.broke then
+			if not m.holder and not m.locked and not m.burned and not m.broke and not m.mended then
 				strength -= dt
 				if strength < 7 and not warned then
 					warned = true
@@ -1417,8 +1701,11 @@ return function(Kit)
 		for _, info in m.players do if info.escaped then out += 1 end end
 		m.escaped = out
 		if out > 0 then
-			if m.burned then m.ending = "burn"
+			if m.modeName == "TORMENT" then m.ending = "house"
+			elseif m.mended then m.ending = "mended"
+			elseif m.burned then m.ending = "burn"
 			elseif m.holder then m.ending = "sacrifice"
+			elseif out == m.startCount and not m.heard and not m.taken then m.ending = "quiet"
 			else m.ending = out == m.startCount and "clean" or "some" end
 		end
 		return true
@@ -1431,18 +1718,20 @@ return function(Kit)
 		m.pool = makePool()
 		CENTRE = m.spots["sub.Centre"].Position
 		slideShelf(false)
-		for _, name in Kit.pickFrom({ "BlockA", "BlockB", "BlockC" }, m.modeName == "NIGHTMARE" and 2 or 1) do Kit.setBoards(name, true) end -- a different doorway is boarded up each run
+		for _, name in Kit.pickFrom({ "BlockA", "BlockB", "BlockC" }, LEVEL[m.modeName] >= 3 and 2 or 1) do Kit.setBoards(name, true) end -- a different doorway is boarded up each run
 		Kit.setLights("cellar", false)
 		m.grandma = Kit.newGrandma(m.junk, m.clues)
 		m.grandma.put(m.spots.GrandmaStart.Position, m.spots.PlayerStart.Position)
 		m.guests, m.shelfOpen = {}, false
 		map:SetAttribute("Night", nil)
+		map:SetAttribute("Weird", 0)
 		map:SetAttribute("BingoNow", "")
 		map:SetAttribute("BingoCalled", "")
 		for i, player in everyone(m) do
 			task.spawn(Kit.moveTo, player, m.spots["yard.Arrive" .. ((i - 1) % 4 + 1)].Position + Vector3.new(0, 0.2, 0), m.spots["yard.Knock"].Position)
 		end
 		m.open.yard = true
+		Kit.dollhouse(m)
 
 		local acts = { act1, act2, act3, act4 }
 		local first = RunService:IsStudio() and workspace:GetAttribute("GrandmaAct") or 1 -- Studio only: start from a later act to test it
@@ -1454,6 +1743,8 @@ return function(Kit)
 			for _, guest in m.guests do if guest == m.dot then guest.npc.model:Destroy() end end
 			if first > 2 then
 				openUp(m)
+				map:SetAttribute("Night", true)
+				map:SetAttribute("Weird", 1)
 				m.gone, m.homers = true, m.guests
 				for _, d in m.dancers do d.model:Destroy() end
 				for _, n in { m.brenda, m.whitlock, m.maureen } do n.model:Destroy() end
@@ -1471,7 +1762,8 @@ return function(Kit)
 		if first > 3 then
 			m.balls = {}
 			for i = 1, m.rules.balls do m.balls[i] = { number = 30 + i, name = WINNERS[i], year = 1920 + i * 11 } end
-			Kit.transform(m)
+			Kit.transform(m).blind()
+			m.blind = true
 			Kit.newPrompt(m, m.spots["sub.Chair32"], "Sit down", "The empty chair", 1.6, function(player) sitDown(m, player) end)
 		end
 		if first == 1 then Kit.lockDoor("FrontDoor", true) end
@@ -1482,13 +1774,46 @@ return function(Kit)
 		if not m.ending then m.ending = next(m.family) and "family" or "caught" end
 	end
 
+	-- the last film: one for each ending (ReplicatedStorage.GrandmaFilmsEnd)
+	local HER = { early = "gran", sleep = "gran", mended = "gran", house = "both", winner = "thing", quiet = "thing", sacrifice = "thing", burn = "thing" }
+	function Story.film(m)
+		local e = ENDINGS[m.ending]
+		if not e or not e.film then return end
+		local g = m.grandma
+		local a = { cage = sub.Props:FindFirstChild("GreatCage"), holder = m.holder, winner = m.prizeFor, sitters = {} }
+		for p in m.family do table.insert(a.sitters, p) end
+		local function her(like) -- whichever of her isn't about just now waits in the wings
+			if g and g.model.Parent and (g.isTrue == true) == like then return g.model end
+			local spare = Kit.newGrandma(m.junk, m.clues, like)
+			spare.put(CENTRE - Vector3.new(0, like and 70 or 55, 0))
+			if like then spare.blind() end
+			return spare.model
+		end
+		local which = HER[m.ending]
+		if which == "gran" or which == "both" then a.gran = her(false) end
+		if which == "thing" or which == "both" then a.thing = her(true) end
+		if a.thing and a.cage and m.ending ~= "winner" and m.ending ~= "house" then a.cage:PivotTo(a.cage:GetAttribute("Down") or a.cage:GetPivot()) end
+		map:SetAttribute("Collapse", nil)
+		tell(m, "tasks", {})
+		tell(m, "boxes", nil)
+		tell(m, "music", ({ burn = "sad", mended = "good", sacrifice = "sad" })[m.ending] or "none")
+		local function door(open) return function() Kit.lockDoor("FrontDoor", false) if open then Kit.openDoor("FrontDoor") else Kit.closeDoor("FrontDoor") end end end
+		Kit.film(m, m.ending, a, e.film, ({
+			early = { { 4.5, door(true) } }, sleep = { { 0.5, door(false) }, { 15.4, door(true) } }, quiet = { { 0.5, door(false) }, { 20.9, door(true) } },
+			burn = { { 8, door(true) } }, mended = { { 8, door(false) } },
+		})[m.ending])
+	end
+
+	Kit.lastFilm = Story.film -- (GrandmaDev)
+
 	-- pay, stats and badges, then the ending screen
 	function Story.finish(m, secs)
 		local e, special = ENDINGS[m.ending], m.ending ~= "some" and m.ending ~= "caught"
 		local clock = string.format("%d:%02d", secs // 60, secs % 60)
 		m.escaped = m.escaped or 0
 		local riders = {} -- who's on the bus home
-		for player, info in m.audience do if info.escaped and #riders < 4 then table.insert(riders, player) end end
+		if m.ending == "early" then m.escaped = 0 for _ in m.players do m.escaped += 1 end end
+		for player, info in m.audience do if (info.escaped or m.ending == "early") and #riders < 4 then table.insert(riders, player) end end
 		for player, info in m.audience do
 			local profile = Data.get(player)
 			if not profile or not player.Parent then continue end
@@ -1500,28 +1825,41 @@ return function(Kit)
 			end
 			pay("Time survived", Config.Pay.minute * secs / 60)
 			if info.escaped then pay("Escaped", Config.Pay.escape) end
-			if special and (info.escaped or held or family) then pay("Ending: " .. e.title, Config.Pay.ending) end
+			local got = info.escaped or held or family or e.together and m.players[player] ~= nil or m.ending == "caught" -- (this one's yours)
+			local fresh = got and not profile.endings[m.ending]
+			if special and got and m.ending ~= "early" then pay("Ending: " .. e.title, Config.Pay.ending) end
+			if fresh then table.insert(rows, { "A new ending!", Config.Pay.newEnding }) total += Config.Pay.newEnding end
 			local goal = info.goal
 			local reached = (goal.key == "tasks" and info.tasks >= goal.need) or (goal.key == "nohide" and info.escaped and not info.hid)
 				or (goal.key == "items" and info.found >= goal.need) or (goal.key == "rescue" and info.rescues >= goal.need) or (goal.key == "pages" and info.pages >= goal.need)
 			if reached then pay("Secret goal", Config.Pay.secretGoal) end
+			local more = math.floor(total * ((info.piggy or 1) - 1) + 0.5) -- (an upgrade)
+			if more > 0 then table.insert(rows, { "Piggy bank", more }) total += more end
 			Data.add(player, total)
 
 			local badges = {}
 			local function badge(key) local name = Data.badge(player, key) if name then table.insert(badges, name) end end
-			if special and (info.escaped or held or family) or m.ending == "caught" then profile.endings[m.ending] = true end
+			if got then profile.endings[m.ending] = true end
+			local found = 0
+			for _, one in Config.Endings do if profile.endings[one.key] then found += 1 end end
+			if found >= #Config.Endings then badge("AllEndings") end
 			if info.escaped then
 				profile.stats.escapes += 1
 				if profile.stats.best == 0 or secs < profile.stats.best then profile.stats.best = secs end
 				if m.ending == "clean" then badge("CleanGetaway") end
 				if m.ending == "burn" then badge("CageBreaker") end
-				if m.modeName == "NIGHTMARE" then badge("Nightmare") end
+				if LEVEL[m.modeName] >= 3 then badge("Nightmare") end
+				if m.modeName == "TORMENT" then badge("Torment") end
 				if secs < Config.SpeedrunMinutes * 60 and not workspace:GetAttribute("GrandmaAct") then badge("Speedrunner") end
 				if info.revives == 0 then badge("NoRevives") end
 				if m.startCount == 1 then badge("LoneSurvivor") end
 				if m.storm then badge("StormChaser") end
 				if m.mistakes == 0 and info.tasks > 0 then badge("Perfectionist") end
 			end
+			-- got out the hard way? There's a crate with your name on it (the Hard and Nightmare things only come out of these)
+			local crate = (info.escaped or (held and m.ending == "sacrifice")) and ({ HARD = "storm", NIGHTMARE = "nightmare", TORMENT = "nightmare" })[m.modeName] or nil
+			local crates = crate and (m.modeName == "TORMENT" and 5 or 1) or 0
+			for _ = 1, crates do Data.crate(player, crate) end
 			if held and m.ending == "sacrifice" then badge("Martyr") end
 			if family then badge("Family") end
 			if m.ending == "caught" then badge("RedHanded") end
@@ -1529,7 +1867,7 @@ return function(Kit)
 			remote:FireClient(player, "ending", {
 				title = e.title, key = m.ending, riders = riders, good = e.good, rows = rows, total = total, clock = clock, mode = m.modeName, escaped = m.escaped, players = m.startCount,
 				words = held and m.ending == "sacrifice" and "You held on until they were safe. They'll never forget it." or (family and m.ending ~= "family" and "You took the empty seat. It's very comfortable.") or e.words,
-				tasks = info.tasks, mistakes = info.mistakes, goal = goal.text, reached = reached, badges = badges,
+				tasks = info.tasks, mistakes = info.mistakes, goal = goal.text, reached = reached, badges = badges, crate = crate, crates = crates, fresh = fresh, found = found, all = #Config.Endings,
 			})
 		end
 	end
@@ -1542,6 +1880,7 @@ return function(Kit)
 		for i = 1, 5 do local p = sub.Props:FindFirstChild("Socket" .. i) if p then p.Material = Enum.Material.Metal end end
 		board("")
 		map:SetAttribute("Night", nil)
+		map:SetAttribute("Weird", 0)
 		map:SetAttribute("Crowd", 0)
 		map:SetAttribute("BingoCalled", "")
 	end)
